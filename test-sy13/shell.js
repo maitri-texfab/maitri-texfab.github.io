@@ -91,7 +91,14 @@
   // only the pages the engine allows them (page per role); a section with none of their pages does not appear.
   function sections(t) { var out = [], seen = {}; t.forEach(function (x) { var s = seen[x.section.id]; if (!s) { s = seen[x.section.id] = { id: x.section.id, name: x.section.name, icon: x.section.icon, tabs: [] }; out.push(s); } s.tabs.push(x); }); return out; }
   function cur(t) { return t.filter(function (q) { return q.id === TAB; })[0]; }
+  // Layout rule (Tanmay, 3 Dec 17:34): 5 pages or fewer → the bottom bar holds the PAGES and there is no strip; more → sections + strip.
+  var FLAT_MAX = 5;
+  function flat(t) { return t.length <= FLAT_MAX; }
   function nav() { var t = tabs(), secs = sections(t), here = cur(t), hs = here ? here.section.id : '';
+    if (flat(t)) {
+      $('nav').innerHTML = t.map(function (x) { var n = x.count ? x.count() : 0; return '<button data-tab="' + h(x.id) + '"' + (x.id === TAB ? ' class="on"' : '') + '><i><svg viewBox="0 0 24 24">' + x.icon + '</svg></i>' + h(x.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('');
+      $('tabs').innerHTML = ''; $('nav').hidden = !!PAGE || t.length < 2; $('tabs').hidden = true;
+      all('#nav button').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-tab')); }; }); return; }
     $('nav').innerHTML = secs.map(function (s) { var n = 0; s.tabs.forEach(function (x) { n += x.count ? x.count() : 0; }); return '<button data-sec="' + h(s.id) + '"' + (s.id === hs ? ' class="on"' : '') + '><i><svg viewBox="0 0 24 24">' + s.icon + '</svg></i>' + h(s.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('');
     var mine = secs.filter(function (s) { return s.id === hs; })[0];
     $('tabs').innerHTML = mine ? mine.tabs.map(function (x) { var n = x.count ? x.count() : 0; return '<button data-tab="' + h(x.id) + '"' + (x.id === TAB ? ' class="on"' : '') + '>' + h(x.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('') : '';
@@ -99,7 +106,7 @@
     all('#nav button').forEach(function (b) { b.onclick = function () { var s = secs.filter(function (q) { return q.id === b.getAttribute('data-sec'); })[0]; go(LASTTAB[s.id] && s.tabs.some(function (x) { return x.id === LASTTAB[s.id]; }) ? LASTTAB[s.id] : s.tabs[0].id); }; });
     all('#tabs button').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-tab')); }; }); }
   function go(id) { var t = tabs(); if (!t.length) { $('nav').innerHTML = ''; $('tabs').innerHTML = ''; $('tabs').hidden = true; $('title').textContent = 'Maitri'; $('view').innerHTML = '<div class="card">Your account (' + h(TOKEN ? TOKEN.email : '') + ') has no access yet. Ask Tanmay to add you.</div>'; return; }
-    var x = t.filter(function (q) { return q.id === (id || TAB); })[0] || t[0]; TAB = x.id; LASTTAB[x.section.id] = x.id; PAGE = null; $('back').hidden = true; $('mark').hidden = false; $('title').textContent = x.section.name; nav(); $('view').scrollTop = 0; x.draw(); perf(); }
+    var x = t.filter(function (q) { return q.id === (id || TAB); })[0] || t[0]; TAB = x.id; LASTTAB[x.section.id] = x.id; PAGE = null; $('back').hidden = true; $('mark').hidden = false; $('title').textContent = flat(t) ? x.title : x.section.name; nav(); $('view').scrollTop = 0; x.draw(); perf(); }
   function page(title, html, mount) { PAGE = title; $('title').textContent = title; $('back').hidden = false; $('mark').hidden = true; $('nav').hidden = true; $('tabs').hidden = true; $('view').innerHTML = html; $('view').scrollTop = 0; if (mount) mount(); }
   function sheet() { var extra = []; MODS.forEach(function (m) { guard(m, 'menu', function () { var r = m.menu ? m.menu() || [] : []; if (!Array.isArray(r)) throw new Error('menu() did not give a list'); return r; }, []).forEach(function (x) { extra.push({ label: x.label, run: x.run, m: m }); }); });
     $('sheet').innerHTML = '<div><h2>' + h(TOKEN ? TOKEN.email : '') + '</h2><p class="muted">Maitri app · ' + h(CFG.version) + '</p>' + extra.map(function (x, i) { return '<button class="btn light" data-x="' + i + '">' + h(x.label) + '</button>'; }).join('') + '<button class="btn light" id="s_upd">Check for a new version</button><button class="btn light" id="s_out">Sign out</button><button class="btn" id="s_close">Close</button></div>'; $('sheet').hidden = false;
