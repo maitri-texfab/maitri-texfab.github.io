@@ -1,6 +1,6 @@
 'use strict';
 // The Maitri company app · module SY-13, the product master. Redesign 1 Dec 2026: three sections, one page per role —
-//   Designs: Log · QC · Confirm · Edit · Choices (QC added 3 Dec 2026)   Rates: Propose · Approve · To ERP · Rate card   Admin: Control centre · People · Differences
+//   Home: Control centre (all staff, 3 Dec)   Designs: Log · QC · Confirm · Edit · Choices (QC added 3 Dec 2026)   Rates: Propose · Approve · To ERP · Rate card   Admin: People · Differences
 // (canvas TjQyTG3dBriNukoGx5yTy1). Which pages a person has is the engine's answer (appStart → can, from the People tab).
 // MIS · Product, 13 Oct 2026. The same screens and flow as the SY-13 web app v1.3.1; the frame (shell.js) gives the bottom
 // bar, the pages, the sign-in and the calls to the engine. Which of the five tabs a person has is the engine's answer
@@ -215,13 +215,21 @@ RATE.propose = function () { if (PROP === null) { $('rbody').innerHTML = '<div c
     card.className = 'card pending'; card.innerHTML = '<span class="tag green">Sending…</span> <b>' + h(d.no) + '</b>';
     call('appRateEnter', Object.assign({ code: d.no }, v)).then(function () { PROP = PROP.filter(function (q) { return q.key !== d.key; }); card.className = 'card'; card.innerHTML = '<span class="tag green">Sent to Vikram ✓</span> <b>' + h(d.no) + '</b>'; M.nav(); },
       function (e) { M.toast(d.no + ' was NOT sent: ' + e.message, true); DRAW.propose(); }); }; }); };
-// ---- Admin › Control centre ----
+// ---- Home › Control centre: for every staff member (ruling 3 Dec 17:11). A step whose role the person holds opens their page;
+// Admin opens a read-only list of what waits at any step (17:13, 'a'); every other step is muted and does nothing. ----
 var CTRL = null;
+function ctrlTap(s) { if (!s) return; if (s.open) return M.go('sy13.' + ({ not_logged: 'log', qc: 'qc', qc_failed: 'qc', confirm: 'confirm', propose: 'propose', approve: 'approve', erp: 'erp', differences: 'differences' })[s.id]);
+  if (!s.list) return; M.page(s.label, '<div class="skel"></div><div class="skel"></div>');
+  call('appControlList', { step: s.id }).then(function (r) { if (M.paged() !== s.label) return;
+    $('view').innerHTML = '<p class="muted" style="margin:2px 4px 10px">Waiting at this step, oldest first. Read only.</p>' + (r.rows.length ? '<div class="card">' + r.rows.map(function (x) { return '<div class="hrow"><div style="flex:1"><div style="font-weight:600">' + h(x.item) + '</div>' + (x.note ? '<div class="muted" style="font-size:12px">' + h(x.note) + '</div>' : '') + '</div><div style="text-align:right" class="muted"><div style="font-size:12px">' + h(x.who) + '</div><div style="font-size:11px">' + h(x.since) + '</div></div></div>'; }).join('') + '</div>' : '<div class="card">Nothing waiting.</div>'); },
+    function (e) { if (M.paged() === s.label) $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); }
 DRAW.control = function () { $('view').innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
   call('appControl').then(function (c) { CTRL = c; if (M.tab() !== 'sy13.control' || M.paged()) return; var by = {}; c.steps.forEach(function (s) { by[s.id] = s; });
-    var n = function (s) { return s.n === null ? '?' : s.n; }, tile = function (s, lab, sub, red) { return '<div class="card"><div class="big' + (red ? ' red' : '') + '">' + n(s) + '</div><div style="font-size:13px;font-weight:600">' + lab + '</div><div class="muted" style="font-size:11px">' + sub + '</div></div>'; };
-    $('view').innerHTML = '<div class="tiles">' + tile(by.not_logged, 'Not logged', 'bought, not in master', by.not_logged.n > 0) + tile(by.qc, 'Waiting for QC', 'logged, goods not checked') + tile(by.qc_failed, 'QC failed', 'waiting for a decision', by.qc_failed.n > 0) + tile(by.confirm, 'To confirm', 'QC passed, not checked') + tile(by.approve, 'Rates waiting', 'proposed, not approved') + tile(by.erp, 'ERP overdue', 'approved over a day ago', by.erp.late > 0).replace('>' + n(by.erp) + '<', '>' + by.erp.late + '<') + '</div>' +
-      '<div class="card"><div class="sect" style="margin:0 0 4px">By step · oldest waiting</div>' + c.steps.map(function (s) { return '<div class="hrow"><div style="flex:1"><div style="font-weight:600;font-size:14px">' + h(s.label) + '</div><div class="muted" style="font-size:12px">' + h(s.owner) + '</div></div><div style="text-align:right"><div style="font-weight:600">' + n(s) + '</div><div class="muted" style="font-size:11px">' + (s.oldest ? 'oldest ' + h(s.oldest) : '') + (s.late ? ' · ' + s.late + ' late' : '') + '</div></div></div>'; }).join('') + '</div>' + M.foot(); M.perf(); },
+    var n = function (s) { return s.n === null ? '?' : s.n; }, live = function (s) { return s.open || s.list; };
+    var tile = function (s, lab, sub, red, val) { return '<div class="card' + (live(s) ? ' tap' : ' muted-step') + '" data-step="' + s.id + '"><div class="big' + (red ? ' red' : '') + '">' + (val === undefined ? n(s) : val) + '</div><div style="font-size:13px;font-weight:600">' + lab + '</div><div class="muted" style="font-size:11px">' + sub + '</div></div>'; };
+    $('view').innerHTML = '<div class="tiles">' + tile(by.not_logged, 'Not logged', 'bought, not in master', by.not_logged.n > 0) + tile(by.qc, 'Waiting for QC', 'logged, goods not checked') + tile(by.qc_failed, 'QC failed', 'waiting for a decision', by.qc_failed.n > 0) + tile(by.confirm, 'To confirm', 'QC passed, not checked') + tile(by.approve, 'Rates waiting', 'proposed, not approved') + tile(by.erp, 'ERP overdue', 'approved over a day ago', by.erp.late > 0, by.erp.late) + '</div>' +
+      '<div class="card"><div class="sect" style="margin:0 0 4px">By step · oldest waiting</div>' + c.steps.map(function (s) { return '<div class="hrow' + (live(s) ? ' tap' : ' muted-step') + '" data-step="' + s.id + '"><div style="flex:1"><div style="font-weight:600;font-size:14px">' + h(s.label) + '</div><div class="muted" style="font-size:12px">' + h(s.owner) + '</div></div><div style="text-align:right"><div style="font-weight:600">' + n(s) + '</div><div class="muted" style="font-size:11px">' + (s.oldest ? 'oldest ' + h(s.oldest) : '') + (s.late ? ' · ' + s.late + ' late' : '') + '</div></div>' + (live(s) ? '<span class="chev">›</span>' : '') + '</div>'; }).join('') + '</div>' + M.foot(); M.perf();
+    all('[data-step]').forEach(function (el) { el.onclick = function () { ctrlTap(by[el.getAttribute('data-step')]); }; }); },
     function (e) { $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); };
 // ---- Admin › People (read only: Tanmay edits the People tab in the product master sheet) ----
 DRAW.people = function () { $('view').innerHTML = '<div class="skel"></div><div class="skel"></div>';
@@ -245,9 +253,10 @@ function start(again) {
     call('appIndex', { have: IDX ? STAMP : '' }).then(function (x) { if (x.same) return; setIndex(x.names, x.stamp); remember(); if (!M.paged() && M.tab() === 'sy13.edit') { if ($('q') && $('q')._redraw && $('q').value) $('q')._redraw(); else DRAW.edit(); } },
       function (e) { if (!had) M.toast('The list of designs could not be loaded: ' + e.message, true); }); });
 }
-var ICON = { designs: '<path d="M8 4h8l1 3 3 2-2 3v8H6v-8L4 9l3-2z"/>', rates: '<path d="M7 5h10M7 9h10M10 9c4 0 4 6 0 6H7l7 5"/>', admin: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6"/><path d="M17 8h4M19 6v4"/>' };
-var SEC = { designs: { id: 'designs', name: 'Designs', icon: ICON.designs }, rates: { id: 'rates', name: 'Rates', icon: ICON.rates }, admin: { id: 'admin', name: 'Admin', icon: ICON.admin } };
+var ICON = { home: '<path d="M4 11l8-7 8 7"/><path d="M6 10v9h12v-9"/>', designs: '<path d="M8 4h8l1 3 3 2-2 3v8H6v-8L4 9l3-2z"/>', rates: '<path d="M7 5h10M7 9h10M10 9c4 0 4 6 0 6H7l7 5"/>', admin: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6"/><path d="M17 8h4M19 6v4"/>' };
+var SEC = { home: { id: 'home', name: 'Home', icon: ICON.home }, designs: { id: 'designs', name: 'Designs', icon: ICON.designs }, rates: { id: 'rates', name: 'Rates', icon: ICON.rates }, admin: { id: 'admin', name: 'Admin', icon: ICON.admin } };
 function tabs() { if (!S) return []; var c = S.can, t = [], add = function (sec, id, name, title, count) { t.push({ id: id, name: name, title: title, icon: SEC[sec].icon, section: SEC[sec], count: count, draw: DRAW[id] }); };
+  if (c.dash) add('home', 'control', 'Control centre', 'Control centre');   // first: the page everyone opens on
   if (c.log) add('designs', 'log', 'Log', 'Log designs', function () { return NL ? NL.filter(function (x) { return !IDX || !IDX.some(function (q) { return q.key === keyOf(x.no); }); }).length : 0; });
   if (c.qc || c.qc_decide) add('designs', 'qc', 'QC', 'QC of the goods', function () { var q = S.qc || { check: [], failed: [] }; return (c.qc ? q.check.filter(function (d) { return !d.gone; }).length : 0) + (c.qc_decide ? q.failed.filter(function (d) { return !d.gone && !d.mine; }).length : 0); });
   if (c.check) add('designs', 'confirm', 'Confirm', 'Confirm designs', function () { return (S.check || []).filter(function (d) { return !d.mine && !d.gone; }).length; });
@@ -257,7 +266,6 @@ function tabs() { if (!S) return []; var c = S.can, t = [], add = function (sec,
   if (c.rate_approve) add('rates', 'approve', 'Approve', 'Approve rates', function () { return S.rates ? S.rates.waiting.length : 0; });
   if (c.rate_erp) add('rates', 'erp', 'To ERP', 'Rates to ERP', function () { return S.rates ? S.rates.erp.length : 0; });
   if (c.see_rates) add('rates', 'ratecard', 'Rate card', 'Rate card');
-  if (c.control) add('admin', 'control', 'Control centre', 'Control centre');
   if (c.control) add('admin', 'people', 'People', 'People');
   if (c.diffs) add('admin', 'differences', 'Differences', 'Differences', function () { return (S.diffs || []).filter(function (r) { return !r.waiting && (r.may.length || r.pick_design); }).length; });
   return t; }

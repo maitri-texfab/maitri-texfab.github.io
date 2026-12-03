@@ -78,7 +78,7 @@
     if (!fresh()) { TOKEN = null; gate('Your sign-in has run out. Sign in again.', false); return bad(new Error('Your sign-in has run out. Sign in again, then press the button again.')); }
     var t0 = Date.now(); flying++; mark();
     fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: TOKEN.jwt, name: name, arg: arg }), redirect: 'follow', credentials: 'omit', cache: 'no-store' })
-      .then(function (res) { if (!res.ok) throw new Error('The server answered ' + res.status + '. Try again.'); return res.json(); })
+      .then(function (res) { if (!res.ok) throw new Error('The server answered ' + res.status + '. Try again.'); return res.text().then(function (t) { try { return JSON.parse(t); } catch (e) { throw new Error('The engine sent an answer the app could not read (Google may be starting up or busy). Try again in a moment.'); } }); })
       .then(function (x) { flying--; mark();
         if (x && x.ok) { lastPerf = timing(name, t0, Date.now(), x); perf(); if (x.r && x.r.queued && x.r.note) setTimeout(function () { toast(x.r.note); }, 60); return ok(x.r); }
         if (x && x.code === 'auth') { TOKEN = null; gate(x.error, true); }

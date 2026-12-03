@@ -12,7 +12,7 @@
 //   · Then the frame (shell.js: the REDESIGNED frame from mis/product/company-app/src, not the live one) is started, and Google's sign-in after it.
 (function () {
   var KEY = 'maitri.test-sy13.exec';
-  var CLIENT_ID = '450946631995-tvnhp1ug4f1ut5ojombndkg6l11sodt4.apps.googleusercontent.com', VERSION = 'sy13 TEST · frame + sy13.js from maitri-claude a53d72c', PINS = '1facc86ea44e79fed513a1e071735bbc8aee3cfd7f3f895f467bea2438d672f0'.split(',');
+  var CLIENT_ID = '450946631995-tvnhp1ug4f1ut5ojombndkg6l11sodt4.apps.googleusercontent.com', VERSION = 'sy13 TEST · frame + sy13.js from maitri-claude 34e9c7c', PINS = '1facc86ea44e79fed513a1e071735bbc8aee3cfd7f3f895f467bea2438d672f0'.split(',');
   var OK = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/;
   function get() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
   function put(v) { try { localStorage.setItem(KEY, v); return true; } catch (e) { return false; } }
