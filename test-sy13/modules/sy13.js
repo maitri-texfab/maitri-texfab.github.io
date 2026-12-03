@@ -231,7 +231,7 @@ DRAW.people = function () { $('view').innerHTML = '<div class="skel"></div><div 
     function (e) { $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); };
 
 // ---- opening: what the phone remembers shows at once; the engine's answer follows ----
-var KEY = 'maitri.sy13';
+var KEY = window.MAITRI_TEST ? 'maitri.sy13.test' : 'maitri.sy13';   // S-305: the TEST page (/test-sy13/, same site) keeps its own, never the live app's
 /** The person's own saves from the engine's inbox: the ones not applied are told once (the engine marks them shown), the waiting ones quietly. */
 function inboxNotes(rows) { var bad = (rows || []).filter(function (x) { return x.status !== 'waiting'; }), wait = (rows || []).filter(function (x) { return x.status === 'waiting'; });
   if (bad.length) M.toast('NOT saved: ' + bad.map(function (x) { return x.call + ' ' + x.key + ' (' + x.at + '): ' + x.note; }).join(' · '), true);
