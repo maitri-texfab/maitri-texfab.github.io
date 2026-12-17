@@ -1,5 +1,7 @@
 'use strict';
-// The Maitri company app · module SY-13, the product master: Designs, Check, Fix (differences), Rates, Lists.
+// The Maitri company app · module SY-13, the product master. Redesign 1 Dec 2026: three sections, one page per role —
+//   Home: Control centre (all staff, 3 Dec)   Designs: Log · QC · Confirm · Edit · Choices (QC added 3 Dec 2026)   Rates: Propose · Approve · To ERP · Rate card   Admin: People · Differences
+// (canvas TjQyTG3dBriNukoGx5yTy1). Which pages a person has is the engine's answer (appStart → can, from the People tab).
 // MIS · Product, 13 Oct 2026. The same screens and flow as the SY-13 web app v1.3.1; the frame (shell.js) gives the bottom
 // bar, the pages, the sign-in and the calls to the engine. Which of the five tabs a person has is the engine's answer
 // (appStart → can), never decided here. What the phone remembers between openings: that answer's roles and lists and the
@@ -51,39 +53,68 @@ function finder(id, pick, keep) { var box = $(id), hits = $(id + '_hits');
     all('.hit', hits).forEach(function (b) { b.onclick = function () { var x = list[Number(b.getAttribute('data-i'))]; if (!keep) { hits.innerHTML = ''; box.value = x.no; } pick(x); }; }); };
   box.oninput = draw; box._redraw = draw; if (box.value) draw(); }
 
-// ---- 1 · designs: find one, open it, or log a new one ----
+// ---- Designs › Log: what the ERP bought that nobody logged, then the form ----
+var NL = null, NLERR = '';
+function loadNotLogged(force) { if (NL && !force) return Promise.resolve(NL); return call('appNotLogged').then(function (r) { NL = r; NLERR = ''; return r; }, function (e) { NLERR = e.message; return null; }); }
+DRAW.log = function (again) {
+  var hold = { photo: again ? again.arg.photo : null, preview: again ? again.preview : '' }, nl = (NL || []).filter(function (x) { return !IDX || !IDX.some(function (q) { return q.key === keyOf(x.no); }); });
+  var strip = NL === null ? (NLERR ? '<div class="card muted">Bought-not-logged list could not load: ' + h(NLERR) + '</div>' : '<div class="skel" style="height:70px"></div>')
+    : nl.length ? '<div class="strip">' + nl.slice(0, 60).map(function (x, i) { return '<button class="nl" data-nl="' + i + '"><b>' + h(x.no) + '</b><small>' + h(x.supplier) + '</small><em>bought ' + h(x.last) + '</em></button>'; }).join('') + '</div>'
+    : '<div class="card muted">Everything bought in the last 14 days is logged.</div>';
+  $('view').innerHTML = failedHtml() + '<div class="sect">Not logged yet · from the ERP' + (nl.length ? ' (' + nl.length + ')' : '') + '</div>' + strip +
+    '<div class="card"><label style="margin-top:0">Design number, exactly as in the ERP</label><input type="text" id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="KT - 1234" value="' + h(again ? again.arg.code : '') + '"><div id="known" class="muted" style="margin-top:6px"></div>' +
+    '<label>Photo</label>' + photoTile('ph', hold.photo ? 'Photo chosen ✓ Tap to change it' : 'Take or choose a photo') + selects(again ? again.arg.attrs : {}, 'log') + '<button class="btn" id="save">Save design</button></div>' + M.foot();
+  wireFailed(); if (hold.preview) $('ph_prev').innerHTML = '<img class="photo" src="' + hold.preview + '" alt="the photo chosen">'; wirePhoto('ph', hold);
+  all('[data-nl]').forEach(function (b) { b.onclick = function () { $('code').value = nl[Number(b.getAttribute('data-nl'))].no; $('code').oninput(); $('code').scrollIntoView({ block: 'center' }); }; });
+  $('code').oninput = function () { var k = keyOf(this.value), hit = IDX && k.length > 3 && IDX.filter(function (x) { return x.key === k; })[0]; $('known').textContent = hit ? hit.no + ' is already in the master. Saving adds its photo and details.' : ''; };
+  $('save').onclick = function () { var code = $('code').value.trim().replace(/\s+/g, ' '); if (!code) return M.toast('Type the design number.', true); if (!hold.photo) return M.toast('Add a photo of the design.', true);
+    var arg = { code: code, attrs: readSelects('log'), photo: hold.photo }, preview = hold.preview;
+    send(code, 'appLogDesign', arg, function (r) { if (r.test) return; if (r.new_row && IDX) IDX.push({ no: r.no, key: r.key, s: loose(r.no) }); if (S.qc && S.can.qc) S.qc.check.push({ key: r.key, no: r.no, attrs: arg.attrs, entered_by: S.email, entered_at: 'just now', in_erp: r.new_row ? 'no' : 'yes', photo: '', has_photo: true, qc_status: 'draft' }); if (!M.paged()) M.nav(); },
+      function (e) { FAILED.push({ arg: arg, why: e.message, preview: preview }); if (!M.paged() && M.tab() === 'sy13.log') DRAW.log(); });
+    DRAW.log(); }; M.perf();
+  if (NL === null && !NLERR) loadNotLogged().then(function () { if (!M.paged() && M.tab() === 'sy13.log') DRAW.log(); }); };
+// ---- Designs › Edit: find one, open it, correct it ----
 var lastQuery = '';
-DRAW.designs = function () {
-  $('view').innerHTML = failedHtml() + finderHtml('q') + '<div id="hint" class="muted" style="padding:6px 4px">' + (IDX ? IDX.length.toLocaleString('en-IN') + ' designs. Type part of a code to find one.' : 'Loading the list of designs…') + '</div>' + M.foot() +
-    (S.can.log ? '<button class="fab" id="add">+ New design</button>' : '');
-  $('q').value = lastQuery; wireFailed();
-  finder('q', function (x) { openDesign(x); }, true); $('hint').hidden = loose(lastQuery).length >= 2; $('q').addEventListener('input', function () { lastQuery = this.value; $('hint').hidden = loose(this.value).length >= 2; });
-  if (S.can.log) $('add').onclick = function () { logPage(null); }; M.perf(); };
+DRAW.edit = function () {
+  $('view').innerHTML = finderHtml('q') + '<div id="hint" class="muted" style="padding:6px 4px">' + (IDX ? IDX.length.toLocaleString('en-IN') + ' designs. Type part of a number to find one.' : 'Loading the list of designs…') + '</div>' + M.foot();
+  $('q').value = lastQuery;
+  finder('q', function (x) { openDesign(x); }, true); $('hint').hidden = loose(lastQuery).length >= 2; $('q').addEventListener('input', function () { lastQuery = this.value; $('hint').hidden = loose(this.value).length >= 2; }); M.perf(); };
 function failedHtml() { return FAILED.map(function (f, i) { return '<div class="card late"><div class="code">' + h(f.arg.code) + ' was not saved</div><p class="muted">' + h(f.why) + '</p><div class="row"><button class="btn small" data-fix="' + i + '">Open it again</button><button class="btn small light" data-drop="' + i + '">Discard</button></div></div>'; }).join(''); }
-function wireFailed() { all('[data-fix]').forEach(function (b) { b.onclick = function () { var f = FAILED.splice(Number(b.getAttribute('data-fix')), 1)[0]; logPage(f); }; });
+function wireFailed() { all('[data-fix]').forEach(function (b) { b.onclick = function () { var f = FAILED.splice(Number(b.getAttribute('data-fix')), 1)[0]; DRAW.log(f); }; });
   all('[data-drop]').forEach(function (b) { b.onclick = function () { FAILED.splice(Number(b.getAttribute('data-drop')), 1); M.go(); }; }); }
-function logPage(again) { var hold = { photo: again ? again.arg.photo : null, preview: again ? again.preview : '' };
-  M.page('New design', '<div class="card"><label style="margin-top:0">Design code, exactly as in the ERP</label><input type="text" id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="KT - 1234" value="' + h(again ? again.arg.code : '') + '"><div id="known" class="muted" style="margin-top:6px"></div>' +
-    '<label>Photo</label>' + photoTile('ph', hold.photo ? 'Photo chosen ✓ Tap to change it' : 'Tap to add a photo') + selects(again ? again.arg.attrs : {}, 'log') + '</div><div style="height:70px"></div><div class="dock"><button class="btn" id="save">Save the design</button></div>', function () {
-    if (hold.preview) $('ph_prev').innerHTML = '<img class="photo" src="' + hold.preview + '" alt="the photo chosen">';
-    wirePhoto('ph', hold);
-    $('code').oninput = function () { var k = keyOf(this.value), hit = IDX && k.length > 3 && IDX.filter(function (x) { return x.key === k; })[0]; $('known').textContent = hit ? hit.no + ' is already in the ERP list. Saving adds its photo and details.' : ''; };
-    $('save').onclick = function () { var code = $('code').value.trim().replace(/\s+/g, ' '); if (!code) return M.toast('Type the design code.', true); if (!hold.photo) return M.toast('Add a photo of the design.', true);
-      var arg = { code: code, attrs: readSelects('log'), photo: hold.photo }, preview = hold.preview;
-      send(code, 'appLogDesign', arg, function (r) { if (r.test) return; if (r.new_row && IDX) IDX.push({ no: r.no, key: r.key, s: loose(r.no) }); if (S.check) S.check.push({ key: r.key, no: r.no, mine: true, attrs: arg.attrs, entered_by: S.email, entered_at: 'just now', in_erp: r.new_row ? 'no' : 'yes', photo: '', has_photo: true }); if (!M.paged()) M.nav(); },
-        function (e) { FAILED.push({ arg: arg, why: e.message, preview: preview }); if (!M.paged() && M.tab() === 'sy13.designs') M.go(); });
-      logPage(null); $('code').focus(); }; }); }
 function openDesign(x) { M.page(x.no, '<div class="skel" style="height:200px"></div><div class="skel"></div><div class="skel"></div>');
   call('appDesign', x.key).then(function (d) { if (M.paged() === x.no) designForm(d); }, function (e) { M.toast(e.message, true); if (M.paged() === x.no) M.go(); }); }
-function designForm(d) { var hold = { photo: null }, st = d.status === 'confirmed' ? '<span class="tag green">Checked</span> by ' + h(d.confirmed_by) + ', ' + h(d.confirmed_at) : d.status === 'draft' ? '<span class="tag amber">Waiting for a check</span> entered by ' + h(d.entered_by) : '<span class="tag">Not logged yet</span>';
+function designForm(d) { var hold = { photo: null }, st = d.status === 'confirmed' ? '<span class="tag green">Checked</span> by ' + h(d.confirmed_by) + ', ' + h(d.confirmed_at) : d.status === 'qc_ok' ? '<span class="tag amber">QC passed · waiting for a check</span> entered by ' + h(d.entered_by) : d.status === 'draft' ? '<span class="tag amber">Waiting for QC</span> entered by ' + h(d.entered_by) : d.status === 'qc_failed' ? '<span class="tag red">QC failed</span> · waiting for a decision' : d.status === 'qc_returned' ? '<span class="tag red">Returned to vendor</span>' : '<span class="tag">Not logged yet</span>';
   $('view').innerHTML = '<div class="card"><div class="muted">' + st + '</div>' + photoBox(d) + (S.can.edit ? photoTile('ph', d.has_photo ? 'Tap to change the photo' : 'Tap to add a photo') + selects(d.attrs, 'edit') : '<p class="line">' + summary(d.attrs) + '</p>') + '</div>' +
     (S.can.edit ? '<div style="height:70px"></div><div class="dock"><button class="btn" id="save">Save the changes</button></div>' : '');
   fillPhotos(); if (!S.can.edit) return; wirePhoto('ph', hold);
   $('save').onclick = function () { press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓' + (hold.photo ? ' The new photo shows after the next hourly check.' : ''));
-    if (S.check && !r.test) { S.check = S.check.filter(function (q) { return q.key !== r.key; }); r.mine = true; S.check.push(r); } if (M.paged() === d.no) designForm(r); }); }; }
+    if (S.check && !r.test && r.status === 'qc_ok') { S.check = S.check.filter(function (q) { return q.key !== r.key; }); r.mine = true; S.check.push(r); } if (M.paged() === d.no) designForm(r); }); }; }
+
+// ---- Designs › QC: the goods of each logged design, pass or fail; failed ones for a decision (3 Dec 2026) ----
+DRAW.qc = function () { var q = S.qc || { check: [], failed: [] }, list = q.check.filter(function (d) { return !d.gone; }), bad = q.failed.filter(function (d) { return !d.gone; });
+  var card = function (d, i, kind) { return '<div class="card" id="' + kind + i + '"><div class="code">' + h(d.no) + (d.test ? ' <span class="tag amber">test</span>' : '') + '</div><div class="muted">Logged by ' + h(d.entered_by) + ', ' + h(d.entered_at) + '</div>' + photoBox(d); };
+  var html = '';
+  if (S.can.qc) html += '<div class="sect">Waiting for QC' + (list.length ? ' (' + list.length + ')' : '') + '</div>' + (list.length ? list.map(function (d, i) { return card(d, i, 'k') +
+    '<label>Note (needed for Fail)</label><input type="text" id="kn' + i + '" maxlength="500" placeholder="What is wrong with the goods"><div class="row"><button class="btn go" data-k="' + i + '" data-r="pass">Pass</button><button class="btn light" data-k="' + i + '" data-r="fail">Fail</button></div></div>'; }).join('') : '<div class="card muted">Nothing is waiting for QC.</div>');
+  if (S.can.qc_decide) html += '<div class="sect" style="margin-top:16px">QC failed · decide' + (bad.length ? ' (' + bad.length + ')' : '') + '</div>' + (bad.length ? bad.map(function (d, i) { return card(d, i, 'f') +
+    '<p style="margin:8px 0 0"><span class="tag red">' + (d.qc_status === 'qc_returned' ? 'Returned to vendor' : 'Failed') + '</span> by ' + h(d.qc_by) + ', ' + h(d.qc_at) + '</p>' + (d.qc_note ? '<p class="line">' + h(d.qc_note) + '</p>' : '') +
+    (d.mine ? '<p class="muted">You did this check, so someone else decides.</p>' : '<label>Note (needed for Accept anyway)</label><input type="text" id="fn' + i + '" maxlength="500"><div class="row"><button class="btn small" data-f="' + i + '" data-d="reinspect">Re-inspect</button>' +
+      (d.qc_status === 'qc_returned' ? '' : '<button class="btn small light" data-f="' + i + '" data-d="return">Return to vendor</button>') + '<button class="btn small go" data-f="' + i + '" data-d="accept">Accept anyway</button></div>') + '</div>'; }).join('') : '<div class="card muted">No failed QC is waiting for a decision.</div>');
+  $('view').innerHTML = html + M.foot(); fillPhotos(); M.perf();
+  all('.btn[data-k]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-k')), d = list[i], result = b.getAttribute('data-r'), note = $('kn' + i).value.trim(), el = $('k' + i), was = el.innerHTML;
+    if (result === 'fail' && !note) return M.toast('Say in a few words what is wrong with the goods.', true);
+    el.className = 'card pending'; el.innerHTML = '<span class="tag">Saving…</span> <b>' + h(d.no) + '</b>'; d.gone = true; M.nav();
+    call('appQcCheck', { key: d.key, result: result, note: note }).then(function () { el.className = 'card'; el.innerHTML = '<span class="tag ' + (result === 'pass' ? 'green">QC passed ✓' : 'red">QC failed') + '</span> <b>' + h(d.no) + '</b>'; },
+      function (e) { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; M.toast(d.no + ' was NOT saved: ' + e.message, true); if (M.tab() === 'sy13.qc' && !M.paged()) DRAW.qc(); }); }; });
+  all('.btn[data-f]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-f')), d = bad[i], dec = b.getAttribute('data-d'), note = $('fn' + i).value.trim(), el = $('f' + i), was = el.innerHTML;
+    if (dec === 'accept' && !note) return M.toast('Say in a few words why it is accepted anyway.', true);
+    el.className = 'card pending'; el.innerHTML = '<span class="tag">Saving…</span> <b>' + h(d.no) + '</b>'; d.gone = true; M.nav();
+    call('appQcDecide', { key: d.key, decision: dec, note: note }).then(function () { el.className = 'card'; el.innerHTML = '<span class="tag green">' + { reinspect: 'Sent back for QC ✓', return: 'Returned to vendor ✓', accept: 'Accepted ✓' }[dec] + '</span> <b>' + h(d.no) + '</b>'; },
+      function (e) { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; M.toast(d.no + ' was NOT saved: ' + e.message, true); if (M.tab() === 'sy13.qc' && !M.paged()) DRAW.qc(); }); }; }); };
 
 // ---- 2 · check new designs ----
-DRAW.check = function () { var list = (S.check || []).filter(function (d) { return !d.gone; });
+DRAW.confirm = function () { var list = (S.check || []).filter(function (d) { return !d.gone; });
   if (!list.length) { $('view').innerHTML = '<div class="card">Nothing is waiting to be checked.</div>' + M.foot(); return M.perf(); }
   $('view').innerHTML = '<p class="muted" style="margin:2px 4px 10px">Look at the photo and the details. Correct what is wrong, then confirm.</p>' + list.map(function (d, i) {
     return '<div class="card" id="c' + i + '"><div class="code">' + h(d.no) + '</div><div class="muted">By ' + h(d.entered_by) + ', ' + h(d.entered_at) + (d.in_erp === 'yes' ? '' : ' · not in the ERP list yet') + '</div>' + photoBox(d) +
@@ -93,10 +124,10 @@ DRAW.check = function () { var list = (S.check || []).filter(function (d) { retu
   all('.btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), d = list[i], card = $('c' + i), was = card.innerHTML, attrs = readSelects('c' + i);
     card.className = 'card pending'; card.innerHTML = '<span class="tag green">Confirming…</span> <b>' + h(d.no) + '</b>'; d.gone = true; M.nav();
     call('appConfirmDesign', { key: d.key, attrs: attrs }).then(function () { card.className = 'card'; card.innerHTML = '<span class="tag green">Confirmed ✓</span> <b>' + h(d.no) + '</b>'; },
-      function (e) { d.gone = false; M.nav(); card.className = 'card'; card.innerHTML = was; M.toast(d.no + ' was NOT confirmed: ' + e.message, true); if (M.tab() === 'sy13.check' && !M.paged()) DRAW.check(); }); }; }); };
+      function (e) { d.gone = false; M.nav(); card.className = 'card'; card.innerHTML = was; M.toast(d.no + ' was NOT confirmed: ' + e.message, true); if (M.tab() === 'sy13.confirm' && !M.paged()) DRAW.confirm(); }); }; }); };
 
 // ---- 3 · differences ----
-DRAW.fix = function () { var rows = S.diffs || [], when = S.next_check ? ' (about ' + h(S.next_check) + ')' : '';
+DRAW.differences = function () { var rows = S.diffs || [], when = S.next_check ? ' (about ' + h(S.next_check) + ')' : '';
   if (!rows.length) { $('view').innerHTML = '<div class="card">Nothing to fix.</div>' + M.foot(); return M.perf(); }
   var chosen = function (fix) { return '<p style="margin:8px 0 0"><span class="tag green">Fix chosen</span> ' + h(fix) + '<br><span class="muted">It is applied at the next hourly check' + when + ', and the row then goes.</span></p>'; };
   $('view').innerHTML = rows.map(function (r, i) {
@@ -109,7 +140,7 @@ DRAW.fix = function () { var rows = S.diffs || [], when = S.next_check ? ' (abou
   all('.btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), r = rows[i], body = $('b' + i), was = body.innerHTML, fix = $('s' + i).value || (r.pick_design && $('d' + i).value === picked[i] ? picked[i] : '');
     if (!fix) return M.toast('Choose a Fix first.', true);
     r.waiting = true; r.fix = fix; body.innerHTML = chosen(fix); M.nav();
-    call('appDiffFix', { check: r.check, key: r.key, fix: fix }).then(function () { M.toast('Fix saved ✓'); }, function (e) { r.waiting = false; r.fix = ''; M.nav(); M.toast('The Fix was NOT saved: ' + e.message, true); if (M.tab() === 'sy13.fix' && !M.paged()) DRAW.fix(); else body.innerHTML = was; }); }; }); };
+    call('appDiffFix', { check: r.check, key: r.key, fix: fix }).then(function () { M.toast('Fix saved ✓'); }, function (e) { r.waiting = false; r.fix = ''; M.nav(); M.toast('The Fix was NOT saved: ' + e.message, true); if (M.tab() === 'sy13.differences' && !M.paged()) DRAW.differences(); else body.innerHTML = was; }); }; }); };
 
 // ---- 4 · rates ----
 function money(n) { var x = Number(n); return isFinite(x) ? x.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : h(n); }
@@ -118,27 +149,22 @@ function rateInputs(id, r) { return '<div class="rates">' + ['a', 'b', 'c', 'd']
 function readRates(id) { var o = {}; ['a', 'b', 'c', 'd'].forEach(function (x) { o[x] = $(id + x).value; }); return o; }
 function ratesOk(o) { return ['a', 'b', 'c', 'd'].every(function (x) { return o[x] !== '' && isFinite(Number(o[x])) && Number(o[x]) > 0; }); }
 function waLink(rows, label, cls) { var text = 'Rates approved\n' + rows.map(function (r) { return r.no + ': ' + rateLine(r); }).join('\n'); return '<a class="btn wa ' + (cls || '') + '" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(text) + '">' + label + '</a>'; }
-var RSEG = '';
-DRAW.rates = function () { var c = S.can, R = S.rates, seg = [];
-  if (c.rate_approve) seg.push(['approve', 'To approve' + (R.waiting.length ? ' (' + R.waiting.length + ')' : '')]); if (c.rate_enter) seg.push(['enter', 'Enter or change']); if (c.rate_enter && !c.rate_approve) seg.push(['waiting', 'Waiting' + (R.waiting.length ? ' (' + R.waiting.length + ')' : '')]);
-  if (c.rate_erp) seg.push(['erp', 'To enter in ERP' + (R.erp.length ? ' (' + R.erp.length + ')' : '')]); if (c.rate_read) seg.push(['read', 'Approved rates']);
-  if (!seg.some(function (s) { return s[0] === RSEG; })) RSEG = seg[0][0];
-  $('view').innerHTML = (seg.length > 1 ? '<div class="seg">' + seg.map(function (s) { return '<button data-seg="' + s[0] + '"' + (s[0] === RSEG ? ' class="on"' : '') + '>' + s[1] + '</button>'; }).join('') + '</div>' : '') + '<div id="rbody"></div>' + M.foot();
-  all('[data-seg]').forEach(function (b) { b.onclick = function () { RSEG = b.getAttribute('data-seg'); DRAW.rates(); }; }); RATE[RSEG](); M.perf(); };
+
+function rpage(fn) { return function () { $('view').innerHTML = '<div id="rbody"></div>' + M.foot(); fn(); M.perf(); }; }
 var RATE = {};
 RATE.approve = function () { var rows = S.rates.waiting;
-  $('rbody').innerHTML = rows.length ? rows.map(function (r, i) { return '<div class="card" id="a' + i + '"><div class="code">' + h(r.no) + (r.test ? ' <span class="tag amber">test</span>' : '') + '</div><p class="muted" style="margin:2px 0 10px">By ' + h(r.entered_by) + ', ' + h(r.entered_at) + '. Change a figure if it is wrong.</p>' + rateInputs('a' + i + '_', r) + '<button class="btn" data-i="' + i + '">Approve</button></div>'; }).join('') : '<div class="card">Nothing is waiting for approval.</div>';
+  $('rbody').innerHTML = rows.length ? rows.map(function (r, i) { return '<div class="card" id="a' + i + '"><div class="code">' + h(r.no) + (r.test ? ' <span class="tag amber">test</span>' : '') + '</div><p class="muted" style="margin:2px 0 10px">By ' + h(r.entered_by) + ', ' + h(r.entered_at) + '. Change a figure if it is wrong.</p>' + rateInputs('a' + i + '_', r) + '<button class="btn go" data-i="' + i + '">Approve</button></div>'; }).join('') : '<div class="card">Nothing is waiting for approval.</div>';
   all('.btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), r = rows[i], v = readRates('a' + i + '_'), card = $('a' + i); if (!ratesOk(v)) return M.toast('Enter all four rates as numbers.', true);
     card.className = 'card pending'; card.innerHTML = '<span class="tag green">Approving…</span> <b>' + h(r.no) + '</b>';
     call('appRateApprove', Object.assign({ id: r.id }, v)).then(function (x) { S.rates.waiting = S.rates.waiting.filter(function (q) { return q.id !== r.id; }); M.nav(); card.className = 'card'; card.innerHTML = '<span class="tag green">' + (x.corrected ? 'Corrected and approved ✓' : 'Approved ✓') + '</span> <b>' + h(r.no) + '</b>'; },
-      function (e) { M.toast(r.no + ' was NOT approved: ' + e.message, true); if (M.tab() === 'sy13.rates' && !M.paged()) DRAW.rates(); }); }; }); };
-RATE.enter = function () { var chosen = null;
-  $('rbody').innerHTML = '<div class="card"><label style="margin-top:0">Which design?</label>' + finderHtml('rf') + '<div id="rform" hidden><div class="code" id="rcode" style="margin:4px 0 12px"></div>' + rateInputs('n') + '<button class="btn" id="rsave">' + (S.can.rate_approve ? 'Save and approve' : 'Send for approval') + '</button>' +
+      function (e) { M.toast(r.no + ' was NOT approved: ' + e.message, true); if (!M.paged() && DRAW[M.tab().split('.')[1]]) DRAW[M.tab().split('.')[1]](); }); }; }); };
+RATE.enter = function (into) { var chosen = null;
+  $(into || 'rbody').innerHTML = '<div class="card"><label style="margin-top:0">Which design?</label>' + finderHtml('rf') + '<div id="rform" hidden><div class="code" id="rcode" style="margin:4px 0 12px"></div>' + rateInputs('n') + '<button class="btn" id="rsave">' + (S.can.rate_approve ? 'Save and approve' : 'Send for approval') + '</button>' +
     '<p class="muted">' + (S.can.rate_approve ? 'Your rates are in force at once and go to Purchase to enter in the ERP.' : 'They wait for approval. Until then the old rates stay in force.') + '</p></div></div>';
   finder('rf', function (x) { chosen = x; $('rcode').textContent = x.no; $('rform').hidden = false; $('na').focus(); });
   $('rsave').onclick = function () { var v = readRates('n'); if (!chosen) return M.toast('Choose the design first.', true); if (!ratesOk(v)) return M.toast('Enter all four rates as numbers.', true); var no = chosen.no;
-    send('Rates for ' + no, 'appRateEnter', Object.assign({ code: no }, v), function (r) { var row = { id: 'new' + Date.now(), no: no, a: v.a, b: v.b, c: v.c, d: v.d, entered_by: S.email, entered_at: 'just now', approved_by: S.email, approved_at: 'just now' }; row.test = !!r.test; if (r.status === 'waiting') S.rates.waiting.push(row); else if (!r.test) S.rates.recent.unshift(row); M.nav(); if (!M.paged() && M.tab() === 'sy13.rates' && RSEG !== 'enter') DRAW.rates(); });
-    RATE.enter(); }; };
+    send('Rates for ' + no, 'appRateEnter', Object.assign({ code: no }, v), function (r) { var row = { id: 'new' + Date.now(), no: no, a: v.a, b: v.b, c: v.c, d: v.d, entered_by: S.email, entered_at: 'just now', approved_by: S.email, approved_at: 'just now' }; row.test = !!r.test; if (r.status === 'waiting') S.rates.waiting.push(row); else if (!r.test) S.rates.recent.unshift(row); M.nav();  });
+    RATE.enter(into); }; };
 RATE.waiting = function () { var rows = S.rates.waiting; $('rbody').innerHTML = rows.length ? rows.map(function (r) { return '<div class="card"><div class="code">' + h(r.no) + (r.test ? ' <span class="tag amber">test</span>' : '') + '</div><p class="line">' + rateLine(r) + '</p><p class="muted">By ' + h(r.entered_by) + ', ' + h(r.entered_at) + '</p></div>'; }).join('') : '<div class="card">Nothing is waiting for approval.</div>'; };
 RATE.erp = function () { var rows = S.rates.erp;
   $('rbody').innerHTML = rows.length ? '<p class="muted" style="margin:2px 4px 10px">Enter each in the ERP, then tick it. One left for more than a day turns red.</p>' + waLink(rows, 'Send all on WhatsApp') + '<div style="height:12px"></div>' + rows.map(function (r, i) {
@@ -147,7 +173,7 @@ RATE.erp = function () { var rows = S.rates.erp;
   all('.btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), r = rows[i], card = $('e' + i);
     card.className = 'card pending'; card.innerHTML = '<span class="tag green">Ticking…</span> <b>' + h(r.no) + '</b>';
     call('appRateErp', { id: r.id }).then(function () { S.rates.erp = S.rates.erp.filter(function (q) { return q.id !== r.id; }); M.nav(); card.className = 'card'; card.innerHTML = '<span class="tag green">Entered in ERP ✓</span> <b>' + h(r.no) + '</b>'; },
-      function (e) { M.toast(r.no + ' was NOT ticked: ' + e.message, true); if (M.tab() === 'sy13.rates' && !M.paged()) DRAW.rates(); }); }; }); };
+      function (e) { M.toast(r.no + ' was NOT ticked: ' + e.message, true); if (!M.paged() && DRAW[M.tab().split('.')[1]]) DRAW[M.tab().split('.')[1]](); }); }; }); };
 RATE.read = function () {
   var table = function (list) { return '<table><tr><th>Design</th><th class="n">A</th><th class="n">B</th><th class="n">C</th><th class="n">D</th></tr>' + list.map(function (x) { return '<tr><td><b>' + h(x.no) + '</b><br><span class="muted">' + h(x.approved_at) + '</span></td><td class="n">' + money(x.a) + '</td><td class="n">' + money(x.b) + '</td><td class="n">' + money(x.c) + '</td><td class="n">' + money(x.d) + '</td></tr>'; }).join('') + '</table>'; };
   $('rbody').innerHTML = finderHtml('rr', 'Look up a design: type its code') + '<div id="rout"><div class="card"><h2>Latest approved</h2>' + (S.rates.recent.length ? table(S.rates.recent) : '<p class="muted">No approved rates yet.</p>') + '</div></div>';
@@ -159,8 +185,8 @@ RATE.read = function () {
 
 // ---- 5 · dropdown lists ----
 var OPEN = {};
-DRAW.lists = function () {
-  $('view').innerHTML = '<p class="muted" style="margin:2px 4px 10px">The lists behind the six details. A value you take out stays on the designs that already use it; they are then listed under Fix.</p>' + S.attributes.map(function (a) {
+DRAW.choices = function () {
+  $('view').innerHTML = '<p class="muted" style="margin:2px 4px 10px">The lists behind the six details. A value you take out stays on the designs that already use it; they are then listed under Differences.</p>' + S.attributes.map(function (a) {
     return '<details class="card" data-list="' + a + '"' + (OPEN[a] ? ' open' : '') + '><summary><span>' + h(S.labels[a]) + '</span><span class="tag" id="n_' + a + '"></span></summary><div class="chips" id="chips_' + a + '"></div><div class="row"><input type="text" id="new_' + a + '" placeholder="New value" autocomplete="off"><button class="btn small" style="flex:0 0 auto" data-add="' + a + '">Add</button></div></details>'; }).join('') + M.foot(); M.perf();
   S.attributes.forEach(drawChips);
   all('details[data-list]').forEach(function (d) { d.addEventListener('toggle', function () { OPEN[d.getAttribute('data-list')] = d.open; }); });
@@ -177,8 +203,57 @@ function listChange(a, v, action, sure) { (LISTBUSY[a] = LISTBUSY[a] || {})[v] =
     S.lists[a] = r.list; remember(); drawChips(a); M.toast(action === 'add' ? '"' + v + '" added ✓' : '"' + v + '" taken out ✓'); },
     function (e) { delete LISTBUSY[a][v]; M.sync(''); drawChips(a); M.toast('"' + v + '" was NOT ' + (action === 'add' ? 'added' : 'taken out') + ': ' + e.message, true); }); }
 
+
+// ---- Rates › Propose: confirmed designs with no rate yet; any other design by its number ----
+var PROP = null;
+RATE.propose = function () { if (PROP === null) { $('rbody').innerHTML = '<div class="skel"></div><div class="skel"></div>'; call('appToPropose').then(function (r) { PROP = r; if (M.tab() === 'sy13.propose' && !M.paged()) DRAW.propose(); }, function (e) { $('rbody').innerHTML = '<div class="card muted">' + h(e.message) + '</div>'; }); return; }
+  $('rbody').innerHTML = '<p class="muted" style="margin:2px 4px 10px">A–D are the rates for customer grades A, B, C and D. They go to Vikram for approval.</p>' +
+    (PROP.length ? PROP.slice(0, 40).map(function (d, i) { return '<div class="card" id="p' + i + '"><div class="code">' + h(d.no) + '</div><div class="muted">' + summary(d.attrs || {}) + '</div>' + photoBox(d) + rateInputs('p' + i + '_') + '<button class="btn" data-i="' + i + '">Send to Vikram</button></div>'; }).join('') : '<div class="card">No confirmed design is waiting for rates.</div>') +
+    '<div class="sect" style="margin-top:16px">Another design</div><div id="other"></div>';
+  fillPhotos(); RATE.enter.call(null, 'other');
+  all('#rbody .btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), d = PROP[i], v = readRates('p' + i + '_'), card = $('p' + i); if (!ratesOk(v)) return M.toast('Enter all four rates as numbers.', true);
+    card.className = 'card pending'; card.innerHTML = '<span class="tag green">Sending…</span> <b>' + h(d.no) + '</b>';
+    call('appRateEnter', Object.assign({ code: d.no }, v)).then(function () { PROP = PROP.filter(function (q) { return q.key !== d.key; }); card.className = 'card'; card.innerHTML = '<span class="tag green">Sent to Vikram ✓</span> <b>' + h(d.no) + '</b>'; M.nav(); },
+      function (e) { M.toast(d.no + ' was NOT sent: ' + e.message, true); DRAW.propose(); }); }; }); };
+// ---- Home › Control centre: for every staff member (ruling 3 Dec 17:11). A step whose role the person holds opens their page;
+// Admin opens a read-only list of what waits at any step (17:13, 'a'); every other step is muted and does nothing. ----
+var CTRL = null;
+function ctrlTap(s) { if (!s) return; if (s.open) return M.go('sy13.' + ({ not_logged: 'log', qc: 'qc', qc_failed: 'qc', confirm: 'confirm', propose: 'propose', approve: 'approve', erp: 'erp', differences: 'differences' })[s.id]);
+  if (!s.list) return; M.page(s.label, '<div class="skel"></div><div class="skel"></div>');
+  call('appControlList', { step: s.id }).then(function (r) { if (M.paged() !== s.label) return;
+    $('view').innerHTML = '<p class="muted" style="margin:2px 4px 10px">Waiting at this step, oldest first. Read only.</p>' + (r.rows.length ? '<div class="card">' + r.rows.map(function (x) { return '<div class="hrow"><div style="flex:1"><div style="font-weight:600">' + h(x.item) + '</div>' + (x.note ? '<div class="muted" style="font-size:12px">' + h(x.note) + '</div>' : '') + '</div><div style="text-align:right" class="muted"><div style="font-size:12px">' + h(x.who) + '</div><div style="font-size:11px">' + h(x.since) + '</div></div></div>'; }).join('') + '</div>' : '<div class="card">Nothing waiting.</div>'); },
+    function (e) { if (M.paged() === s.label) $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); }
+DRAW.control = function () { $('view').innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
+  call('appControl').then(function (c) { CTRL = c; if (M.tab() !== 'sy13.control' || M.paged()) return; var by = {}; c.steps.forEach(function (s) { by[s.id] = s; });
+    var n = function (s) { return s.n === null ? (s.pending ? '…' : '?') : s.n; }, live = function (s) { return s.open || s.list; };
+    var tile = function (s, lab, sub, red, val) { return '<div class="card' + (live(s) ? ' tap' : ' muted-step') + '" data-step="' + s.id + '"><div class="big' + (red ? ' red' : '') + '">' + (val === undefined ? n(s) : val) + '</div><div style="font-size:13px;font-weight:600">' + lab + '</div><div class="muted" style="font-size:11px">' + sub + '</div></div>'; };
+    $('view').innerHTML = '<div class="tiles">' + tile(by.not_logged, 'Not logged', 'bought, not in master', by.not_logged.n > 0) + tile(by.qc, 'Waiting for QC', 'logged, goods not checked') + tile(by.qc_failed, 'QC failed', 'waiting for a decision', by.qc_failed.n > 0) + tile(by.confirm, 'To confirm', 'QC passed, not checked') + tile(by.approve, 'Rates waiting', 'proposed, not approved') + tile(by.erp, 'ERP overdue', 'approved over a day ago', by.erp.late > 0, by.erp.late) + '</div>' +
+      '<div class="card"><div class="sect" style="margin:0 0 4px">By step · oldest waiting</div>' + c.steps.map(function (s) { return '<div class="hrow' + (live(s) ? ' tap' : ' muted-step') + '" data-step="' + s.id + '"><div style="flex:1"><div style="font-weight:600;font-size:14px">' + h(s.label) + '</div><div class="muted" style="font-size:12px">' + h(s.owner) + '</div></div><div style="text-align:right"><div style="font-weight:600">' + n(s) + '</div><div class="muted" style="font-size:11px">' + (s.oldest ? 'oldest ' + h(s.oldest) : '') + (s.late ? ' · ' + s.late + ' late' : '') + '</div></div>' + (live(s) ? '<span class="chev">›</span>' : '') + '</div>'; }).join('') + '</div>' + '<p class="muted" style="font-size:11px;margin:4px 6px">Counts as of ' + h(new Date(c.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })) + (c.took ? ' · built in ' + (c.took.total_ms / 1000).toFixed(1) + ' s' + (c.took.parts ? ' (' + Object.keys(c.took.parts).filter(function (k) { return c.took.parts[k] >= 100; }).map(function (k) { return k + ' ' + (c.took.parts[k] / 1000).toFixed(1); }).join(', ') + ')' : '') : '') + '<span id="nlms"></span>' + (c.cached ? ' · shared' : '') + '</p>' + M.foot(); M.perf();
+    all('[data-step]').forEach(function (el) { el.onclick = function () { ctrlTap(by[el.getAttribute('data-step')]); }; });
+    // 5 Dec: the not-logged count comes from BigQuery AFTER the page is drawn, so nobody waits for it to open the app
+    if (by.not_logged.pending) call('appNotLoggedCount').then(function (r) { by.not_logged.n = r.n; by.not_logged.oldest = r.oldest; by.not_logged.pending = false; if (M.tab() !== 'sy13.control' || M.paged()) return;
+      all('[data-step="not_logged"]').forEach(function (el) { var b = el.querySelector('.big'); if (b) { b.textContent = r.n; b.className = 'big' + (r.n > 0 ? ' red' : ''); } else { var v = el.querySelectorAll('div[style*="text-align:right"] div'); if (v[0]) v[0].textContent = r.n; if (v[1]) v[1].textContent = r.oldest ? 'oldest ' + r.oldest : ''; } });
+      var m = $('nlms'); if (m) m.textContent = ' · ERP purchase check ' + (r.ms / 1000).toFixed(1) + ' s'; }, function () { by.not_logged.pending = false; }); },
+    function (e) { $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); };
+// ---- Admin › People: who has which roles; Admin adds people and changes roles here (3 Dec 17:27) ----
+var PEOPLE = null;
+function personForm(p) { var isNew = !p, d = PEOPLE.defs, has = function (id) { return !isNew && p.ids.indexOf(id) >= 0; };
+  M.page(isNew ? 'Add a person' : (p.name || p.email), '<div class="card"><label style="margin-top:0">Company email</label><input type="email" id="pe" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="name@maitri.in" value="' + h(isNew ? '' : p.email) + '"' + (isNew ? '' : ' readonly') + '>' +
+    '<label>Name</label><input type="text" id="pn" autocomplete="off" value="' + h(isNew ? '' : p.name) + '"><label>Roles</label><div class="rolepick">' +
+    d.map(function (r) { return '<label class="rp"><input type="checkbox" data-role="' + h(r.id) + '"' + (has(r.id) ? ' checked' : '') + '><span>' + h(r.label) + '</span></label>'; }).join('') + '</div>' +
+    '<button class="btn go" id="psave">' + (isNew ? 'Add person' : 'Save changes') + '</button><p class="muted" style="font-size:12px">The change shows the next time they open the app. Untick every role to take their access away.</p></div>');
+  $('psave').onclick = function () { var roles = all('[data-role]').filter(function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-role'); });
+    press(this, 'appPeopleSave', { email: $('pe').value.trim(), name: $('pn').value.trim(), roles: roles }, function (r) { PEOPLE = r; M.toast((isNew ? 'Added ' : 'Saved ') + $('pe').value.trim() + ' ✓'); M.go('sy13.people'); }); }; }
+DRAW.people = function () { $('view').innerHTML = '<div class="skel"></div><div class="skel"></div>';
+  call('appPeople').then(function (p) { PEOPLE = p; if (M.tab() !== 'sy13.people' || M.paged()) return;
+    $('view').innerHTML = '<button class="btn go" id="padd" style="margin-bottom:12px">+ Add a person</button>' +
+      (p.people.length ? p.people.map(function (x, i) { return '<div class="card tap" data-p="' + i + '"><div style="display:flex;align-items:center"><div style="flex:1"><div style="font-weight:600">' + h(x.name || x.email) + '</div><div class="muted" style="font-size:12px;margin-bottom:6px">' + h(x.email) + '</div></div><span class="chev">›</span></div><div class="rolechips">' + (x.roles.length ? x.roles.map(function (r) { return '<span>' + h(r) + '</span>'; }).join('') : '<em class="muted">no roles</em>') + '</div></div>'; }).join('') : '<div class="card">Nobody is on the People list yet.</div>') + M.foot();
+    $('padd').onclick = function () { personForm(null); };
+    all('[data-p]').forEach(function (el) { el.onclick = function () { personForm(p.people[Number(el.getAttribute('data-p'))]); }; }); },
+    function (e) { $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); };
+
 // ---- opening: what the phone remembers shows at once; the engine's answer follows ----
-var KEY = 'maitri.sy13';
+var KEY = window.MAITRI_TEST ? 'maitri.sy13.test' : 'maitri.sy13';   // S-305: the TEST page (/test-sy13/, same site) keeps its own, never the live app's
 /** The person's own saves from the engine's inbox: the ones not applied are told once (the engine marks them shown), the waiting ones quietly. */
 function inboxNotes(rows) { var bad = (rows || []).filter(function (x) { return x.status !== 'waiting'; }), wait = (rows || []).filter(function (x) { return x.status === 'waiting'; });
   if (bad.length) M.toast('NOT saved: ' + bad.map(function (x) { return x.call + ' ' + x.key + ' (' + x.at + '): ' + x.note; }).join(' · '), true);
@@ -187,21 +262,37 @@ function remember() { try { localStorage.setItem(KEY, JSON.stringify({ email: S.
 var STAMP = '';   // the stamp of the design list the phone holds: the engine answers "same" to it and does not send the names again
 function setIndex(names, stamp) { IDX = names.map(function (n) { return { no: n, key: keyOf(n), s: loose(n) }; }); STAMP = stamp || ''; }
 function start(again) {
-  if (!S) { try { var kept = JSON.parse(localStorage.getItem(KEY) || 'null'); if (kept && kept.can && kept.email === M.email()) { S = kept; S.check = []; S.diffs = []; S.rates = { waiting: [], erp: [], recent: [] }; S.notes = []; if (kept.names) setIndex(kept.names, kept.stamp); M.go(); M.sync('Refreshing\u2026'); } } catch (e) { /* nothing remembered */ } }
+  if (!S) { try { var kept = JSON.parse(localStorage.getItem(KEY) || 'null'); if (kept && kept.can && kept.email === M.email()) { S = kept; S.check = []; S.qc = { check: [], failed: [] }; S.diffs = []; S.rates = { waiting: [], erp: [], recent: [] }; S.notes = []; if (kept.names) setIndex(kept.names, kept.stamp); M.go(); M.sync('Refreshing\u2026'); } } catch (e) { /* nothing remembered */ } }
   return call('appStart').then(function (s) { var had = IDX; S = s; M.showPerf(S.owner); M.sync(''); remember(); if ((S.notes || []).length) M.toast('For MIS: ' + S.notes.join(' \u00b7 ')); inboxNotes(S.inbox);
-    call('appIndex', { have: IDX ? STAMP : '' }).then(function (x) { if (x.same) return; setIndex(x.names, x.stamp); remember(); if (!M.paged() && M.tab() === 'sy13.designs') { if ($('q') && $('q')._redraw && $('q').value) $('q')._redraw(); else DRAW.designs(); } },
+    call('appIndex', { have: IDX ? STAMP : '' }).then(function (x) { if (x.same) return; setIndex(x.names, x.stamp); remember(); if (!M.paged() && M.tab() === 'sy13.edit') { if ($('q') && $('q')._redraw && $('q').value) $('q')._redraw(); else DRAW.edit(); } },
       function (e) { if (!had) M.toast('The list of designs could not be loaded: ' + e.message, true); }); });
 }
-var ICON = { designs: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.3"/>', check: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16 9.5"/>',
-  fix: '<path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4.5M12 17.3v.2"/>', rates: '<path d="M7 5h10M7 9h10M7 5c6 0 6 8 0 8l7 7"/>', lists: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>' };
-function tabs() { if (!S) return []; var c = S.can, t = [], add = function (id, name, title, count) { t.push({ id: id, name: name, title: title, icon: ICON[id], count: count, draw: DRAW[id] }); };
-  if (c.log || c.edit) add('designs', 'Designs', 'Designs');
-  if (c.check) add('check', 'Check', 'Check new designs', function () { return (S.check || []).filter(function (d) { return !d.mine && !d.gone; }).length; });
-  if (c.diffs) add('fix', 'Fix', 'Differences', function () { return (S.diffs || []).filter(function (r) { return !r.waiting && (r.may.length || r.pick_design); }).length; });
-  if (c.rate_enter || c.rate_approve || c.rate_erp || c.rate_read) add('rates', 'Rates', 'Rates', function () { return S.rates ? (c.rate_approve ? S.rates.waiting.length : 0) + (c.rate_erp ? S.rates.erp.length : 0) : 0; });
-  if (c.lists) add('lists', 'Lists', 'Dropdown lists'); return t; }
+var ICON = { home: '<path d="M4 11l8-7 8 7"/><path d="M6 10v9h12v-9"/>', designs: '<path d="M8 4h8l1 3 3 2-2 3v8H6v-8L4 9l3-2z"/>', rates: '<path d="M7 5h10M7 9h10M10 9c4 0 4 6 0 6H7l7 5"/>', admin: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6"/><path d="M17 8h4M19 6v4"/>' };
+// One icon per page, for the bottom bar when it holds pages (5 or fewer, 3 Dec).
+var PAGEICON = { control: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+  log: '<path d="M12 5v14M5 12h14"/>', qc: '<path d="M9 12l2 2 4-4"/><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/>', confirm: '<circle cx="12" cy="12" r="8"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>', choices: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  propose: '<path d="M7 5h10M7 9h10M10 9c4 0 4 6 0 6H7l7 5"/>', approve: '<path d="M5 12l4 4 10-10"/>', erp: '<rect x="4" y="5" width="16" height="12" rx="2"/><path d="M9 21h6M12 17v4"/>',
+  ratecard: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/>', people: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6"/><path d="M17 8h4M19 6v4"/>',
+  differences: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>' };
+var SEC = { home: { id: 'home', name: 'Home', icon: ICON.home }, designs: { id: 'designs', name: 'Designs', icon: ICON.designs }, rates: { id: 'rates', name: 'Rates', icon: ICON.rates }, admin: { id: 'admin', name: 'Admin', icon: ICON.admin } };
+function tabs() { if (!S) return []; var c = S.can, t = [], add = function (sec, id, name, title, count) { t.push({ id: id, name: name, title: title, icon: PAGEICON[id] || SEC[sec].icon, section: SEC[sec], count: count, draw: DRAW[id] }); };
+  if (c.dash) add('home', 'control', 'Control centre', 'Control centre');   // first: the page everyone opens on
+  if (c.log) add('designs', 'log', 'Log', 'Log designs', function () { return NL ? NL.filter(function (x) { return !IDX || !IDX.some(function (q) { return q.key === keyOf(x.no); }); }).length : 0; });
+  if (c.qc || c.qc_decide) add('designs', 'qc', 'QC', 'QC of the goods', function () { var q = S.qc || { check: [], failed: [] }; return (c.qc ? q.check.filter(function (d) { return !d.gone; }).length : 0) + (c.qc_decide ? q.failed.filter(function (d) { return !d.gone && !d.mine; }).length : 0); });
+  if (c.check) add('designs', 'confirm', 'Confirm', 'Confirm designs', function () { return (S.check || []).filter(function (d) { return !d.mine && !d.gone; }).length; });
+  if (c.edit) add('designs', 'edit', 'Edit', 'Edit designs');
+  if (c.lists) add('designs', 'choices', 'Choices', 'Choices');
+  if (c.propose) add('rates', 'propose', 'Propose', 'Propose rates', function () { return PROP ? PROP.length : 0; });
+  if (c.rate_approve) add('rates', 'approve', 'Approve', 'Approve rates', function () { return S.rates ? S.rates.waiting.length : 0; });
+  if (c.rate_erp) add('rates', 'erp', 'To ERP', 'Rates to ERP', function () { return S.rates ? S.rates.erp.length : 0; });
+  if (c.see_rates) add('rates', 'ratecard', 'Rate card', 'Rate card');
+  if (c.control) add('admin', 'people', 'People', 'People');
+  if (c.diffs) add('admin', 'differences', 'Differences', 'Differences', function () { return (S.diffs || []).filter(function (r) { return !r.waiting && (r.may.length || r.pick_design); }).length; });
+  return t; }
 /** For the owner: roles read again from the engine now, not from what it remembers (after MIS has changed a role). */
 function menu() { return S && S.owner ? [{ label: 'Read my roles again now', run: function () { M.sync('Reading roles…'); call('appRefreshRoles').then(function (s) { S = s; M.sync(''); remember(); if (!M.paged()) M.go(); else M.nav(); M.toast('Roles read again ✓'); }, function (e) { M.sync(''); M.toast(e.message, true); }); } }] : []; }
-var def = { id: 'sy13', start: start, tabs: tabs, menu: menu, forget: function () { try { localStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } } };
+DRAW.propose = rpage(function () { RATE.propose(); }); DRAW.approve = rpage(function () { RATE.approve(); }); DRAW.erp = rpage(function () { RATE.erp(); }); DRAW.ratecard = rpage(function () { RATE.read(); });
+var def = { id: 'sy13', name: 'Product master', start: function (again) { if (again) { NL = null; NLERR = ''; PROP = null; } return start(again); }, tabs: tabs, menu: menu, forget: function () { try { localStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } } };
 M.register(def);
 })();

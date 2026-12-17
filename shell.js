@@ -9,7 +9,7 @@
 //     says which tabs a person has.
 //   · A department is a module: one file under modules/ and one line in config.js. The frame is not touched to add one.
 (function () {
-  var CFG = window.MAITRI_CONFIG, MODS = [], TAB = '', PAGE = null, flying = 0, TOKEN = null, started = false, gisReady = false, toastTimer = 0, renewTimer = 0, lastPerf = '', showPerf = false, swReg = null;
+  var CFG = window.MAITRI_CONFIG, MODS = [], TAB = '', LASTTAB = {}, PAGE = null, flying = 0, TOKEN = null, started = false, gisReady = false, toastTimer = 0, renewTimer = 0, lastPerf = '', showPerf = false, swReg = null;
   var $ = function (id) { return document.getElementById(id); };
   function h(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
@@ -35,8 +35,8 @@
     TOKEN = { jwt: jwt, exp: Number(c.exp), email: String(c.email).toLowerCase() };   // in memory only
     clearTimeout(renewTimer); renewTimer = setTimeout(renew, Math.max((TOKEN.exp - 300) * 1000 - Date.now(), 5000)); return true; }
   function button() { if (!gisReady) return; $('gbtn').innerHTML = ''; google.accounts.id.renderButton($('gbtn'), { theme: 'filled_blue', size: 'large', shape: 'pill', text: 'signin_with', width: 260 }); google.accounts.id.prompt(); }
-  function gate(msg, bad) { $('gmsg').textContent = msg; $('gmsg').className = bad ? 'bad' : ''; $('gate').hidden = false; $('view').hidden = true; $('nav').hidden = true; $('back').hidden = true; $('refresh').hidden = true; $('who').hidden = true; button(); }
-  function ungate() { $('gate').hidden = true; $('view').hidden = false; $('nav').hidden = !!PAGE; $('back').hidden = !PAGE; $('refresh').hidden = false; $('who').hidden = false; $('who').textContent = TOKEN.email.charAt(0).toUpperCase(); }
+  function gate(msg, bad) { $('gmsg').textContent = msg; $('gmsg').className = bad ? 'bad' : ''; $('gate').hidden = false; $('view').hidden = true; $('nav').hidden = true; $('tabs').hidden = true; $('back').hidden = true; $('refresh').hidden = true; $('who').hidden = true; button(); }
+  function ungate() { $('gate').hidden = true; $('view').hidden = false; $('nav').hidden = !!PAGE; $('tabs').hidden = !!PAGE; $('back').hidden = !PAGE; $('refresh').hidden = false; $('who').hidden = false; $('who').textContent = TOKEN.email.charAt(0).toUpperCase(); }
   /** Five minutes before the token runs out: ask Google for a new one. It comes without a tap when the phone allows it; when
    *  it does not, the sign-in screen shows at the next call. */
   function renew() { if (gisReady) google.accounts.id.prompt(); }
@@ -59,10 +59,10 @@
   /** One module's tabs, each call guarded. A broken module keeps the tabs it last showed (or one tab under its name), and each draws the card. */
   function modTabs(m) { var t = guard(m, 'tabs', function () { var r = m.tabs() || []; if (!Array.isArray(r)) throw new Error('tabs() did not give a list'); return r; }, null);
     if (t) { m.shown = t.map(function (x) { return { id: x.id, name: x.name, title: x.title, icon: x.icon }; });
-      return t.map(function (x) { return { id: m.id + '.' + x.id, name: x.name, title: x.title || x.name, icon: x.icon, count: x.count ? function () { return guard(m, 'count', function () { return Number(x.count()) || 0; }, 0); } : null,
+      return t.map(function (x) { var sec = x.section || { id: m.id, name: m.name || m.id, icon: x.icon }; return { id: m.id + '.' + x.id, name: x.name, title: x.title || x.name, icon: x.icon, section: { id: m.id + ':' + sec.id, name: sec.name, icon: sec.icon || x.icon }, count: x.count ? function () { return guard(m, 'count', function () { return Number(x.count()) || 0; }, 0); } : null,
         draw: function () { if (!guard(m, 'draw', function () { x.draw(); return true; }, false)) { brokenCard(); nav(); } } }; }); }
     return (m.shown && m.shown.length ? m.shown : [{ id: 'broken', name: m.name || m.id, title: m.name || m.id, icon: WARN }]).map(function (x) {
-      return { id: m.id + '.' + x.id, name: x.name, title: x.title || x.name, icon: x.icon || WARN, count: null, draw: brokenCard }; }); }
+      return { id: m.id + '.' + x.id, name: x.name, title: x.title || x.name, icon: x.icon || WARN, section: { id: m.id + ':broken', name: m.name || m.id, icon: WARN }, count: null, draw: brokenCard }; }); }
   function redraw() { if (!PAGE) go(); else nav(); }
 
   // The grey line (the owner's only): the whole call on the phone, and inside it the engine's door, from doPost's start to its end,
@@ -78,7 +78,7 @@
     if (!fresh()) { TOKEN = null; gate('Your sign-in has run out. Sign in again.', false); return bad(new Error('Your sign-in has run out. Sign in again, then press the button again.')); }
     var t0 = Date.now(); flying++; mark();
     fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: TOKEN.jwt, name: name, arg: arg }), redirect: 'follow', credentials: 'omit', cache: 'no-store' })
-      .then(function (res) { if (!res.ok) throw new Error('The server answered ' + res.status + '. Try again.'); return res.json(); })
+      .then(function (res) { if (!res.ok) throw new Error('The server answered ' + res.status + '. Try again.'); return res.text().then(function (t) { try { return JSON.parse(t); } catch (e) { throw new Error('The engine sent an answer the app could not read (Google may be starting up or busy). Try again in a moment.'); } }); })
       .then(function (x) { flying--; mark();
         if (x && x.ok) { lastPerf = timing(name, t0, Date.now(), x); perf(); if (x.r && x.r.queued && x.r.note) setTimeout(function () { toast(x.r.note); }, 60); return ok(x.r); }
         if (x && x.code === 'auth') { TOKEN = null; gate(x.error, true); }
@@ -87,11 +87,27 @@
 
   // ---- the frame: title bar, bottom bar, pages that open over a tab ----
   function tabs() { var t = []; MODS.forEach(function (m) { modTabs(m).forEach(function (x) { t.push(x); }); }); return t; }
-  function nav() { var t = tabs(); $('nav').innerHTML = t.map(function (x) { var n = x.count ? x.count() : 0; return '<button data-tab="' + h(x.id) + '"' + (x.id === TAB ? ' class="on"' : '') + '><svg viewBox="0 0 24 24">' + x.icon + '</svg>' + h(x.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('');
-    all('#nav button').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-tab')); }; }); }
-  function go(id) { var t = tabs(); if (!t.length) { $('nav').innerHTML = ''; $('title').textContent = 'Maitri'; $('view').innerHTML = '<div class="card">Your account (' + h(TOKEN ? TOKEN.email : '') + ') has no access to this app yet. Ask MIS to add you.</div>'; return; }
-    var x = t.filter(function (q) { return q.id === (id || TAB); })[0] || t[0]; TAB = x.id; PAGE = null; $('back').hidden = true; $('nav').hidden = false; $('title').textContent = x.title; nav(); $('view').scrollTop = 0; x.draw(); perf(); }
-  function page(title, html, mount) { PAGE = title; $('title').textContent = title; $('back').hidden = false; $('nav').hidden = true; $('view').innerHTML = html; $('view').scrollTop = 0; if (mount) mount(); }
+  // Redesign (1 Dec 2026): the bottom bar holds SECTIONS, the strip under the title holds that section's PAGES. A person sees
+  // only the pages the engine allows them (page per role); a section with none of their pages does not appear.
+  function sections(t) { var out = [], seen = {}; t.forEach(function (x) { var s = seen[x.section.id]; if (!s) { s = seen[x.section.id] = { id: x.section.id, name: x.section.name, icon: x.section.icon, tabs: [] }; out.push(s); } s.tabs.push(x); }); return out; }
+  function cur(t) { return t.filter(function (q) { return q.id === TAB; })[0]; }
+  // Layout rule (Tanmay, 3 Dec 17:34): 5 pages or fewer → the bottom bar holds the PAGES and there is no strip; more → sections + strip.
+  var FLAT_MAX = 5;
+  function flat(t) { return t.length <= FLAT_MAX; }
+  function nav() { var t = tabs(), secs = sections(t), here = cur(t), hs = here ? here.section.id : '';
+    if (flat(t)) {
+      $('nav').innerHTML = t.map(function (x) { var n = x.count ? x.count() : 0; return '<button data-tab="' + h(x.id) + '"' + (x.id === TAB ? ' class="on"' : '') + '><i><svg viewBox="0 0 24 24">' + x.icon + '</svg></i>' + h(x.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('');
+      $('tabs').innerHTML = ''; $('nav').hidden = !!PAGE || t.length < 2; $('tabs').hidden = true;
+      all('#nav button').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-tab')); }; }); return; }
+    $('nav').innerHTML = secs.map(function (s) { var n = 0; s.tabs.forEach(function (x) { n += x.count ? x.count() : 0; }); return '<button data-sec="' + h(s.id) + '"' + (s.id === hs ? ' class="on"' : '') + '><i><svg viewBox="0 0 24 24">' + s.icon + '</svg></i>' + h(s.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('');
+    var mine = secs.filter(function (s) { return s.id === hs; })[0];
+    $('tabs').innerHTML = mine ? mine.tabs.map(function (x) { var n = x.count ? x.count() : 0; return '<button data-tab="' + h(x.id) + '"' + (x.id === TAB ? ' class="on"' : '') + '>' + h(x.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('') : '';
+    $('nav').hidden = !!PAGE || secs.length < 2; $('tabs').hidden = !!PAGE || !mine;
+    all('#nav button').forEach(function (b) { b.onclick = function () { var s = secs.filter(function (q) { return q.id === b.getAttribute('data-sec'); })[0]; go(LASTTAB[s.id] && s.tabs.some(function (x) { return x.id === LASTTAB[s.id]; }) ? LASTTAB[s.id] : s.tabs[0].id); }; });
+    all('#tabs button').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-tab')); }; }); }
+  function go(id) { var t = tabs(); if (!t.length) { $('nav').innerHTML = ''; $('tabs').innerHTML = ''; $('tabs').hidden = true; $('title').textContent = 'Maitri'; $('view').innerHTML = '<div class="card">Your account (' + h(TOKEN ? TOKEN.email : '') + ') has no access yet. Ask Tanmay to add you.</div>'; return; }
+    var x = t.filter(function (q) { return q.id === (id || TAB); })[0] || t[0]; TAB = x.id; LASTTAB[x.section.id] = x.id; PAGE = null; $('back').hidden = true; $('mark').hidden = false; $('title').textContent = flat(t) ? x.title : x.section.name; nav(); $('view').scrollTop = 0; x.draw(); perf(); }
+  function page(title, html, mount) { PAGE = title; $('title').textContent = title; $('back').hidden = false; $('mark').hidden = true; $('nav').hidden = true; $('tabs').hidden = true; $('view').innerHTML = html; $('view').scrollTop = 0; if (mount) mount(); }
   function sheet() { var extra = []; MODS.forEach(function (m) { guard(m, 'menu', function () { var r = m.menu ? m.menu() || [] : []; if (!Array.isArray(r)) throw new Error('menu() did not give a list'); return r; }, []).forEach(function (x) { extra.push({ label: x.label, run: x.run, m: m }); }); });
     $('sheet').innerHTML = '<div><h2>' + h(TOKEN ? TOKEN.email : '') + '</h2><p class="muted">Maitri app · ' + h(CFG.version) + '</p>' + extra.map(function (x, i) { return '<button class="btn light" data-x="' + i + '">' + h(x.label) + '</button>'; }).join('') + '<button class="btn light" id="s_upd">Check for a new version</button><button class="btn light" id="s_out">Sign out</button><button class="btn" id="s_close">Close</button></div>'; $('sheet').hidden = false;
     all('#sheet [data-x]').forEach(function (b) { b.onclick = function () { $('sheet').hidden = true; var x = extra[Number(b.getAttribute('data-x'))]; guard(x.m, 'menu', function () { x.run(); }); if (BROKEN[x.m.id]) redraw(); }; });
@@ -109,7 +125,7 @@
   var M = window.MAITRI = { cfg: CFG, $: $, h: h, all: all, toast: toast, sync: sync, press: press, send: send, page: page, go: go, nav: nav, perf: perf,
     foot: function () { return '<div id="perf"></div>'; }, flying: function () { return flying; }, paged: function () { return PAGE; }, tab: function () { return TAB; }, email: function () { return TOKEN ? TOKEN.email : ''; },
     showPerf: function (on) { showPerf = !!on; },
-    /** A module says what it is: { id, start(again) → Promise, tabs() → [{ id, name, title, icon, count(), draw() }], forget(),
+    /** A module says what it is: { id, start(again) → Promise, tabs() → [{ id, name, title, icon, section: { id, name, icon }, count(), draw() }], forget(),
      *  menu() → [{ label, run() }]: lines for the account sheet }. */
     register: function (def) { var c = def && typeof def === 'object' ? CFG.modules.filter(function (m) { return m.id === def.id; })[0] : null; if (!c) return; def.call = api(c.endpoint); MODS.push(def);
       var p = guard(def, 'start', function () { return def.start(false); }, null);
