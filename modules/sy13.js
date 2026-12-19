@@ -91,40 +91,59 @@ function designForm(d) { var hold = { photo: null }, st = d.status === 'confirme
   $('save').onclick = function () { press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓' + (hold.photo ? ' The new photo shows after the next hourly check.' : ''));
     if (S.check && !r.test && r.status === 'qc_ok') { S.check = S.check.filter(function (q) { return q.key !== r.key; }); r.mine = true; S.check.push(r); } if (M.paged() === d.no) designForm(r); }); }; }
 
+// ---- UI round (Tanmay 19 Dec): one card head, status pills, Undo instead of an instant save, search on every work list ----
+var PILL = { draft: ['amber', 'Waiting for QC'], qc_ok: ['green', 'QC passed'], qc_failed: ['red', 'QC failed'], qc_returned: ['red', 'Returned to vendor'], confirmed: ['green', 'Confirmed'] };
+function pill(st) { var p = PILL[st]; return p ? '<span class="tag ' + p[0] + '">' + p[1] + '</span>' : ''; }
+function dhead(d, st, sub) { return '<div class="dhead"><div class="code">' + h(d.no) + (d.test ? ' <span class="tag amber">test</span>' : '') + '</div>' + pill(st) + '</div>' +
+  '<div class="dsub">' + summary(d.attrs || {}) + '</div>' + (sub ? '<div class="muted" style="font-size:12px;margin-top:2px">' + sub + '</div>' : ''); }
+function findAttr(d) { return h((d.no + ' ' + S.attributes.map(function (a) { return (d.attrs || {})[a] || ''; }).join(' ')).toLowerCase()); }
+function searchBox(n) { return n > 3 ? '<input type="search" class="lsearch" id="lsearch" placeholder="Search ' + n + ' by design or details" autocomplete="off">' : ''; }
+function wireSearch() { var b = $('lsearch'); if (!b) return; b.oninput = function () { var q = b.value.trim().toLowerCase();
+  all('#view [data-find]').forEach(function (c) { c.hidden = !!q && c.getAttribute('data-find').indexOf(q) < 0; }); }; }
+// A tap shows the result at once with Undo for 4 seconds; only then is it sent. Undo puts the card back as it was.
+var UNDO_MS = 4000;
+function undoable(card, label, cls, no, fire, back) { var done = false, t;
+  card.className = 'card pending'; card.innerHTML = '<div class="undo"><span><span class="tag ' + cls + '">' + label + '</span> <b>' + h(no) + '</b></span><button class="btn small light">Undo</button></div>';
+  card.querySelector('button').onclick = function () { if (done) return; done = true; clearTimeout(t); back(); };
+  t = setTimeout(function () { if (done) return; done = true; var u = card.querySelector('button'); if (u) u.remove(); fire(); }, UNDO_MS); }
+
 // ---- Designs › QC: the goods of each logged design, pass or fail; failed ones for a decision (3 Dec 2026) ----
 DRAW.qc = function () { var q = S.qc || { check: [], failed: [] }, list = q.check.filter(function (d) { return !d.gone; }), bad = q.failed.filter(function (d) { return !d.gone; });
-  var card = function (d, i, kind) { return '<div class="card" id="' + kind + i + '"><div class="code">' + h(d.no) + (d.test ? ' <span class="tag amber">test</span>' : '') + '</div><div class="muted">Logged by ' + h(d.entered_by) + ', ' + h(d.entered_at) + '</div>' + photoBox(d); };
-  var html = '';
+  var card = function (d, i, kind) { return '<div class="card" id="' + kind + i + '" data-find="' + findAttr(d) + '">' + dhead(d, d.qc_status || 'draft', 'Logged by ' + h(d.entered_by) + ', ' + h(d.entered_at)) + photoBox(d); };
+  var html = searchBox(list.length + bad.length);
   if (S.can.qc) html += '<div class="sect">Waiting for QC' + (list.length ? ' (' + list.length + ')' : '') + '</div>' + (list.length ? list.map(function (d, i) { return card(d, i, 'k') +
     '<label>Note (needed for Fail)</label><input type="text" id="kn' + i + '" maxlength="500" placeholder="What is wrong with the goods"><div class="row"><button class="btn go" data-k="' + i + '" data-r="pass">Pass</button><button class="btn light" data-k="' + i + '" data-r="fail">Fail</button></div></div>'; }).join('') : '<div class="card muted">Nothing is waiting for QC.</div>');
   if (S.can.qc_decide) html += '<div class="sect" style="margin-top:16px">QC failed · decide' + (bad.length ? ' (' + bad.length + ')' : '') + '</div>' + (bad.length ? bad.map(function (d, i) { return card(d, i, 'f') +
     '<p style="margin:8px 0 0"><span class="tag red">' + (d.qc_status === 'qc_returned' ? 'Returned to vendor' : 'Failed') + '</span> by ' + h(d.qc_by) + ', ' + h(d.qc_at) + '</p>' + (d.qc_note ? '<p class="line">' + h(d.qc_note) + '</p>' : '') +
     (d.mine ? '<p class="muted">You did this check, so someone else decides.</p>' : '<label>Note (needed for Accept anyway)</label><input type="text" id="fn' + i + '" maxlength="500"><div class="row"><button class="btn small" data-f="' + i + '" data-d="reinspect">Re-inspect</button>' +
       (d.qc_status === 'qc_returned' ? '' : '<button class="btn small light" data-f="' + i + '" data-d="return">Return to vendor</button>') + '<button class="btn small go" data-f="' + i + '" data-d="accept">Accept anyway</button></div>') + '</div>'; }).join('') : '<div class="card muted">No failed QC is waiting for a decision.</div>');
-  $('view').innerHTML = html + M.foot(); fillPhotos(); M.perf();
-  all('.btn[data-k]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-k')), d = list[i], result = b.getAttribute('data-r'), note = $('kn' + i).value.trim(), el = $('k' + i), was = el.innerHTML;
+  $('view').innerHTML = html + M.foot(); fillPhotos(); wireSearch(); M.perf(); wire();
+  function wire() { all('.btn[data-k]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-k')), d = list[i], result = b.getAttribute('data-r'), note = $('kn' + i).value.trim(), el = $('k' + i), was = el.innerHTML;
     if (result === 'fail' && !note) return M.toast('Say in a few words what is wrong with the goods.', true);
-    el.className = 'card pending'; el.innerHTML = '<span class="tag">Saving…</span> <b>' + h(d.no) + '</b>'; d.gone = true; M.nav();
+    d.gone = true; M.nav(); undoable(el, result === 'pass' ? 'QC passed' : 'QC failed', result === 'pass' ? 'green' : 'red', d.no, function () { el.className = 'card pending';
     call('appQcCheck', { key: d.key, result: result, note: note }).then(function () { el.className = 'card'; el.innerHTML = '<span class="tag ' + (result === 'pass' ? 'green">QC passed ✓' : 'red">QC failed') + '</span> <b>' + h(d.no) + '</b>'; },
-      function (e) { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; M.toast(d.no + ' was NOT saved: ' + e.message, true); if (M.tab() === 'sy13.qc' && !M.paged()) DRAW.qc(); }); }; });
+      function (e) { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; M.toast(d.no + ' was NOT saved: ' + e.message, true); if (M.tab() === 'sy13.qc' && !M.paged()) DRAW.qc(); }); },
+      function () { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; wire(); }); }; });
   all('.btn[data-f]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-f')), d = bad[i], dec = b.getAttribute('data-d'), note = $('fn' + i).value.trim(), el = $('f' + i), was = el.innerHTML;
     if (dec === 'accept' && !note) return M.toast('Say in a few words why it is accepted anyway.', true);
-    el.className = 'card pending'; el.innerHTML = '<span class="tag">Saving…</span> <b>' + h(d.no) + '</b>'; d.gone = true; M.nav();
+    d.gone = true; M.nav(); undoable(el, { reinspect: 'Back to QC', return: 'Returned to vendor', accept: 'Accepted anyway' }[dec], dec === 'accept' ? 'green' : 'amber', d.no, function () { el.className = 'card pending';
     call('appQcDecide', { key: d.key, decision: dec, note: note }).then(function () { el.className = 'card'; el.innerHTML = '<span class="tag green">' + { reinspect: 'Sent back for QC ✓', return: 'Returned to vendor ✓', accept: 'Accepted ✓' }[dec] + '</span> <b>' + h(d.no) + '</b>'; },
-      function (e) { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; M.toast(d.no + ' was NOT saved: ' + e.message, true); if (M.tab() === 'sy13.qc' && !M.paged()) DRAW.qc(); }); }; }); };
+      function (e) { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; M.toast(d.no + ' was NOT saved: ' + e.message, true); if (M.tab() === 'sy13.qc' && !M.paged()) DRAW.qc(); }); },
+      function () { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; wire(); }); }; }); } };
 
 // ---- 2 · check new designs ----
 DRAW.confirm = function () { var list = (S.check || []).filter(function (d) { return !d.gone; });
   if (!list.length) { $('view').innerHTML = '<div class="card">Nothing is waiting to be checked.</div>' + M.foot(); return M.perf(); }
-  $('view').innerHTML = '<p class="muted" style="margin:2px 4px 10px">Look at the photo and the details. Correct what is wrong, then confirm.</p>' + list.map(function (d, i) {
-    return '<div class="card" id="c' + i + '"><div class="code">' + h(d.no) + '</div><div class="muted">By ' + h(d.entered_by) + ', ' + h(d.entered_at) + (d.in_erp === 'yes' ? '' : ' · not in the ERP list yet') + '</div>' + photoBox(d) +
+  $('view').innerHTML = searchBox(list.length) + '<p class="muted" style="margin:2px 4px 10px">Look at the photo and the details. Correct what is wrong, then confirm.</p>' + list.map(function (d, i) {
+    return '<div class="card" id="c' + i + '" data-find="' + findAttr(d) + '">' + dhead(d, 'qc_ok', 'By ' + h(d.entered_by) + ', ' + h(d.entered_at) + (d.in_erp === 'yes' ? '' : ' · not in the ERP list yet')) + photoBox(d) +
       (d.mine ? '<p class="line">' + summary(d.attrs) + '</p><p class="muted">You entered this one, so someone else in Design has to check it.</p>'
-        : '<details style="margin-top:12px"><summary><span>' + summary(d.attrs) + '</span><span class="tag">Change</span></summary>' + selects(d.attrs, 'c' + i) + '</details><button class="btn" data-i="' + i + '">Confirm</button>') + '</div>'; }).join('') + M.foot();
-  fillPhotos(); M.perf();
-  all('.btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), d = list[i], card = $('c' + i), was = card.innerHTML, attrs = readSelects('c' + i);
-    card.className = 'card pending'; card.innerHTML = '<span class="tag green">Confirming…</span> <b>' + h(d.no) + '</b>'; d.gone = true; M.nav();
+        : '<details style="margin-top:12px"><summary><span>' + summary(d.attrs) + '</span><span class="tag">Change</span></summary>' + selects(d.attrs, 'c' + i) + '</details><button class="btn go" data-i="' + i + '">Confirm</button>') + '</div>'; }).join('') + M.foot();
+  fillPhotos(); wireSearch(); M.perf(); wire();
+  function wire() { all('.btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), d = list[i], card = $('c' + i), was = card.innerHTML, attrs = readSelects('c' + i);
+    d.gone = true; M.nav(); undoable(card, 'Confirmed', 'green', d.no, function () { card.className = 'card pending';
     call('appConfirmDesign', { key: d.key, attrs: attrs }).then(function () { card.className = 'card'; card.innerHTML = '<span class="tag green">Confirmed ✓</span> <b>' + h(d.no) + '</b>'; },
-      function (e) { d.gone = false; M.nav(); card.className = 'card'; card.innerHTML = was; M.toast(d.no + ' was NOT confirmed: ' + e.message, true); if (M.tab() === 'sy13.confirm' && !M.paged()) DRAW.confirm(); }); }; }); };
+      function (e) { d.gone = false; M.nav(); card.className = 'card'; card.innerHTML = was; M.toast(d.no + ' was NOT confirmed: ' + e.message, true); if (M.tab() === 'sy13.confirm' && !M.paged()) DRAW.confirm(); }); },
+      function () { d.gone = false; M.nav(); card.className = 'card'; card.innerHTML = was; wire(); }); }; }); } };
 
 // ---- 3 · differences ----
 DRAW.differences = function () { var rows = S.diffs || [], when = S.next_check ? ' (about ' + h(S.next_check) + ')' : '';
@@ -150,10 +169,10 @@ function readRates(id) { var o = {}; ['a', 'b', 'c', 'd'].forEach(function (x) {
 function ratesOk(o) { return ['a', 'b', 'c', 'd'].every(function (x) { return o[x] !== '' && isFinite(Number(o[x])) && Number(o[x]) > 0; }); }
 function waLink(rows, label, cls) { var text = 'Rates approved\n' + rows.map(function (r) { return r.no + ': ' + rateLine(r); }).join('\n'); return '<a class="btn wa ' + (cls || '') + '" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(text) + '">' + label + '</a>'; }
 
-function rpage(fn) { return function () { $('view').innerHTML = '<div id="rbody"></div>' + M.foot(); fn(); M.perf(); }; }
+function rpage(fn) { return function () { $('view').innerHTML = '<div id="rbody"></div>' + M.foot(); fn(); wireSearch(); M.perf(); }; }
 var RATE = {};
 RATE.approve = function () { var rows = S.rates.waiting;
-  $('rbody').innerHTML = rows.length ? rows.map(function (r, i) { return '<div class="card" id="a' + i + '"><div class="code">' + h(r.no) + (r.test ? ' <span class="tag amber">test</span>' : '') + '</div><p class="muted" style="margin:2px 0 10px">By ' + h(r.entered_by) + ', ' + h(r.entered_at) + '. Change a figure if it is wrong.</p>' + rateInputs('a' + i + '_', r) + '<button class="btn go" data-i="' + i + '">Approve</button></div>'; }).join('') : '<div class="card">Nothing is waiting for approval.</div>';
+  $('rbody').innerHTML = rows.length ? searchBox(rows.length) + rows.map(function (r, i) { return '<div class="card" id="a' + i + '" data-find="' + h(String(r.no).toLowerCase()) + '"><div class="code">' + h(r.no) + (r.test ? ' <span class="tag amber">test</span>' : '') + '</div><p class="muted" style="margin:2px 0 10px">By ' + h(r.entered_by) + ', ' + h(r.entered_at) + '. Change a figure if it is wrong.</p>' + rateInputs('a' + i + '_', r) + '<button class="btn go" data-i="' + i + '">Approve</button></div>'; }).join('') : '<div class="card">Nothing is waiting for approval.</div>';
   all('.btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), r = rows[i], v = readRates('a' + i + '_'), card = $('a' + i); if (!ratesOk(v)) return M.toast('Enter all four rates as numbers.', true);
     card.className = 'card pending'; card.innerHTML = '<span class="tag green">Approving…</span> <b>' + h(r.no) + '</b>';
     call('appRateApprove', Object.assign({ id: r.id }, v)).then(function (x) { S.rates.waiting = S.rates.waiting.filter(function (q) { return q.id !== r.id; }); M.nav(); card.className = 'card'; card.innerHTML = '<span class="tag green">' + (x.corrected ? 'Corrected and approved ✓' : 'Approved ✓') + '</span> <b>' + h(r.no) + '</b>'; },
@@ -167,8 +186,8 @@ RATE.enter = function (into) { var chosen = null;
     RATE.enter(into); }; };
 RATE.waiting = function () { var rows = S.rates.waiting; $('rbody').innerHTML = rows.length ? rows.map(function (r) { return '<div class="card"><div class="code">' + h(r.no) + (r.test ? ' <span class="tag amber">test</span>' : '') + '</div><p class="line">' + rateLine(r) + '</p><p class="muted">By ' + h(r.entered_by) + ', ' + h(r.entered_at) + '</p></div>'; }).join('') : '<div class="card">Nothing is waiting for approval.</div>'; };
 RATE.erp = function () { var rows = S.rates.erp;
-  $('rbody').innerHTML = rows.length ? '<p class="muted" style="margin:2px 4px 10px">Enter each in the ERP, then tick it. One left for more than a day turns red.</p>' + waLink(rows, 'Send all on WhatsApp') + '<div style="height:12px"></div>' + rows.map(function (r, i) {
-    return '<div class="card' + (r.late ? ' late' : '') + '" id="e' + i + '"><div class="code">' + h(r.no) + (r.late ? ' <span class="tag red">more than a day</span>' : '') + '</div><p class="line">' + rateLine(r) + '</p><p class="muted">Approved by ' + h(r.approved_by) + ', ' + h(r.approved_at) + '</p>' +
+  $('rbody').innerHTML = rows.length ? searchBox(rows.length) + '<p class="muted" style="margin:2px 4px 10px">Enter each in the ERP, then tick it. One left for more than a day turns red.</p>' + waLink(rows, 'Send all on WhatsApp') + '<div style="height:12px"></div>' + rows.map(function (r, i) {
+    return '<div class="card' + (r.late ? ' late' : '') + '" id="e' + i + '" data-find="' + h(String(r.no).toLowerCase()) + '"><div class="code">' + h(r.no) + (r.late ? ' <span class="tag red">more than a day</span>' : '') + '</div><p class="line">' + rateLine(r) + '</p><p class="muted">Approved by ' + h(r.approved_by) + ', ' + h(r.approved_at) + '</p>' +
       '<div class="row"><button class="btn small" data-i="' + i + '">Entered in ERP ✓</button>' + waLink([r], 'WhatsApp', 'small') + '</div></div>'; }).join('') : '<div class="card">Every approved rate is ticked as entered in the ERP.</div>';
   all('.btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), r = rows[i], card = $('e' + i);
     card.className = 'card pending'; card.innerHTML = '<span class="tag green">Ticking…</span> <b>' + h(r.no) + '</b>';
@@ -208,7 +227,7 @@ function listChange(a, v, action, sure) { (LISTBUSY[a] = LISTBUSY[a] || {})[v] =
 var PROP = null;
 RATE.propose = function () { if (PROP === null) { $('rbody').innerHTML = '<div class="skel"></div><div class="skel"></div>'; call('appToPropose').then(function (r) { PROP = r; if (M.tab() === 'sy13.propose' && !M.paged()) DRAW.propose(); }, function (e) { $('rbody').innerHTML = '<div class="card muted">' + h(e.message) + '</div>'; }); return; }
   $('rbody').innerHTML = '<p class="muted" style="margin:2px 4px 10px">A–D are the rates for customer grades A, B, C and D. They go to Vikram for approval.</p>' +
-    (PROP.length ? PROP.slice(0, 40).map(function (d, i) { return '<div class="card" id="p' + i + '"><div class="code">' + h(d.no) + '</div><div class="muted">' + summary(d.attrs || {}) + '</div>' + photoBox(d) + rateInputs('p' + i + '_') + '<button class="btn" data-i="' + i + '">Send to Vikram</button></div>'; }).join('') : '<div class="card">No confirmed design is waiting for rates.</div>') +
+    (PROP.length ? searchBox(Math.min(PROP.length, 40)) + PROP.slice(0, 40).map(function (d, i) { return '<div class="card" id="p' + i + '" data-find="' + findAttr(d) + '">' + dhead(d, 'confirmed') + photoBox(d) + rateInputs('p' + i + '_') + '<button class="btn" data-i="' + i + '">Send to Vikram</button></div>'; }).join('') : '<div class="card">No confirmed design is waiting for rates.</div>') +
     '<div class="sect" style="margin-top:16px">Another design</div><div id="other"></div>';
   fillPhotos(); RATE.enter.call(null, 'other');
   all('#rbody .btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), d = PROP[i], v = readRates('p' + i + '_'), card = $('p' + i); if (!ratesOk(v)) return M.toast('Enter all four rates as numbers.', true);
@@ -218,6 +237,13 @@ RATE.propose = function () { if (PROP === null) { $('rbody').innerHTML = '<div c
 // ---- Home › Control centre: for every staff member (ruling 3 Dec 17:11). A step whose role the person holds opens their page;
 // Admin opens a read-only list of what waits at any step (17:13, 'a'); every other step is muted and does nothing. ----
 var CTRL = null;
+// How long the oldest item has waited, as a chip: amber from 2 days, red from 5 (UI round, 19 Dec).
+function age(d) { if (!d) return ''; var t = new Date(d + 'T00:00:00'); if (isNaN(t)) return '<span class="muted">oldest ' + h(d) + '</span>';
+  var n = Math.floor((Date.now() - t) / 86400000), lab = n <= 0 ? 'today' : n === 1 ? '1 day' : n + ' days';
+  return '<span class="age' + (n >= 5 ? ' red' : n >= 2 ? ' amber' : '') + '">oldest ' + lab + '</span>'; }
+var ROLEWORD = { log: 'Log', qc: 'QC check', qc_decide: 'QC decide', edit: 'Edit', check: 'Confirm', lists: 'Lists', rate_enter: 'Propose rates', rate_approve: 'Approve rates', rate_erp: 'Rates in ERP', see_rates: 'See rates', control: 'Admin' };
+function whoLine() { var r = Object.keys(ROLEWORD).filter(function (k) { return S.can[k]; }).map(function (k) { return '<span>' + ROLEWORD[k] + '</span>'; });
+  return '<div class="who"><div class="muted" style="font-size:12px">Signed in as ' + h(S.email) + '</div><div class="rolechips">' + r.join('') + '</div></div>'; }
 function ctrlTap(s) { if (!s) return; if (s.open) return M.go('sy13.' + ({ not_logged: 'log', qc: 'qc', qc_failed: 'qc', confirm: 'confirm', propose: 'propose', approve: 'approve', erp: 'erp', differences: 'differences' })[s.id]);
   if (!s.list) return; M.page(s.label, '<div class="skel"></div><div class="skel"></div>');
   call('appControlList', { step: s.id }).then(function (r) { if (M.paged() !== s.label) return;
@@ -227,8 +253,8 @@ DRAW.control = function () { $('view').innerHTML = '<div class="skel"></div><div
   call('appControl').then(function (c) { CTRL = c; if (M.tab() !== 'sy13.control' || M.paged()) return; var by = {}; c.steps.forEach(function (s) { by[s.id] = s; });
     var n = function (s) { return s.n === null ? (s.pending ? '…' : '?') : s.n; }, live = function (s) { return s.open || s.list; };
     var tile = function (s, lab, sub, red, val) { return '<div class="card' + (live(s) ? ' tap' : ' muted-step') + '" data-step="' + s.id + '"><div class="big' + (red ? ' red' : '') + '">' + (val === undefined ? n(s) : val) + '</div><div style="font-size:13px;font-weight:600">' + lab + '</div><div class="muted" style="font-size:11px">' + sub + '</div></div>'; };
-    $('view').innerHTML = '<div class="tiles">' + tile(by.not_logged, 'Not logged', 'bought, not in master', by.not_logged.n > 0) + tile(by.qc, 'Waiting for QC', 'logged, goods not checked') + tile(by.qc_failed, 'QC failed', 'waiting for a decision', by.qc_failed.n > 0) + tile(by.confirm, 'To confirm', 'QC passed, not checked') + tile(by.approve, 'Rates waiting', 'proposed, not approved') + tile(by.erp, 'ERP overdue', 'approved over a day ago', by.erp.late > 0, by.erp.late) + '</div>' +
-      '<div class="card"><div class="sect" style="margin:0 0 4px">By step · oldest waiting</div>' + c.steps.map(function (s) { return '<div class="hrow' + (live(s) ? ' tap' : ' muted-step') + '" data-step="' + s.id + '"><div style="flex:1"><div style="font-weight:600;font-size:14px">' + h(s.label) + '</div><div class="muted" style="font-size:12px">' + h(s.owner) + '</div></div><div style="text-align:right"><div style="font-weight:600">' + n(s) + '</div><div class="muted" style="font-size:11px">' + (s.oldest ? 'oldest ' + h(s.oldest) : '') + (s.late ? ' · ' + s.late + ' late' : '') + '</div></div>' + (live(s) ? '<span class="chev">›</span>' : '') + '</div>'; }).join('') + '</div>' + '<p class="muted" style="font-size:11px;margin:4px 6px">Counts as of ' + h(new Date(c.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })) + (c.took ? ' · built in ' + (c.took.total_ms / 1000).toFixed(1) + ' s' + (c.took.parts ? ' (' + Object.keys(c.took.parts).filter(function (k) { return c.took.parts[k] >= 100; }).map(function (k) { return k + ' ' + (c.took.parts[k] / 1000).toFixed(1); }).join(', ') + ')' : '') : '') + '<span id="nlms"></span>' + (c.cached ? ' · shared' : '') + '</p>' + M.foot(); M.perf();
+    $('view').innerHTML = whoLine() + '<div class="tiles">' + tile(by.not_logged, 'Not logged', 'bought, not in master', by.not_logged.n > 0) + tile(by.qc, 'Waiting for QC', 'logged, goods not checked') + tile(by.qc_failed, 'QC failed', 'waiting for a decision', by.qc_failed.n > 0) + tile(by.confirm, 'To confirm', 'QC passed, not checked') + tile(by.approve, 'Rates waiting', 'proposed, not approved') + tile(by.erp, 'ERP overdue', 'approved over a day ago', by.erp.late > 0, by.erp.late) + '</div>' +
+      '<div class="card"><div class="sect" style="margin:0 0 4px">By step · oldest waiting</div>' + c.steps.map(function (s) { return '<div class="hrow' + (live(s) ? ' tap' : ' muted-step') + '" data-step="' + s.id + '"><div style="flex:1"><div style="font-weight:600;font-size:14px">' + h(s.label) + '</div><div class="muted" style="font-size:12px">' + h(s.owner) + '</div></div><div style="text-align:right"><div style="font-weight:600">' + n(s) + '</div><div style="font-size:11px">' + age(s.oldest) + (s.late ? ' <span class="muted">· ' + s.late + ' late</span>' : '') + '</div></div>' + (live(s) ? '<span class="chev">›</span>' : '') + '</div>'; }).join('') + '</div>' + '<p class="muted" style="font-size:11px;margin:4px 6px">Counts as of ' + h(new Date(c.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })) + (c.took ? ' · built in ' + (c.took.total_ms / 1000).toFixed(1) + ' s' + (c.took.parts ? ' (' + Object.keys(c.took.parts).filter(function (k) { return c.took.parts[k] >= 100; }).map(function (k) { return k + ' ' + (c.took.parts[k] / 1000).toFixed(1); }).join(', ') + ')' : '') : '') + '<span id="nlms"></span>' + (c.cached ? ' · shared' : '') + '</p>' + M.foot(); M.perf();
     all('[data-step]').forEach(function (el) { el.onclick = function () { ctrlTap(by[el.getAttribute('data-step')]); }; });
     // 5 Dec: the not-logged count comes from BigQuery AFTER the page is drawn, so nobody waits for it to open the app
     if (by.not_logged.pending) call('appNotLoggedCount').then(function (r) { by.not_logged.n = r.n; by.not_logged.oldest = r.oldest; by.not_logged.pending = false; if (M.tab() !== 'sy13.control' || M.paged()) return;
