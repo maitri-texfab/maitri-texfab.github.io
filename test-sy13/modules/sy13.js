@@ -117,19 +117,19 @@ DRAW.qc = function () { var q = S.qc || { check: [], failed: [] }, list = q.chec
     '<p style="margin:8px 0 0"><span class="tag red">' + (d.qc_status === 'qc_returned' ? 'Returned to vendor' : 'Failed') + '</span> by ' + h(d.qc_by) + ', ' + h(d.qc_at) + '</p>' + (d.qc_note ? '<p class="line">' + h(d.qc_note) + '</p>' : '') +
     (d.mine ? '<p class="muted">You did this check, so someone else decides.</p>' : '<label>Note (needed for Accept anyway)</label><input type="text" id="fn' + i + '" maxlength="500"><div class="row"><button class="btn small" data-f="' + i + '" data-d="reinspect">Re-inspect</button>' +
       (d.qc_status === 'qc_returned' ? '' : '<button class="btn small light" data-f="' + i + '" data-d="return">Return to vendor</button>') + '<button class="btn small go" data-f="' + i + '" data-d="accept">Accept anyway</button></div>') + '</div>'; }).join('') : '<div class="card muted">No failed QC is waiting for a decision.</div>');
-  $('view').innerHTML = html + M.foot(); fillPhotos(); wireSearch(); M.perf();
-  all('.btn[data-k]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-k')), d = list[i], result = b.getAttribute('data-r'), note = $('kn' + i).value.trim(), el = $('k' + i), was = el.innerHTML;
+  $('view').innerHTML = html + M.foot(); fillPhotos(); wireSearch(); M.perf(); wire();
+  function wire() { all('.btn[data-k]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-k')), d = list[i], result = b.getAttribute('data-r'), note = $('kn' + i).value.trim(), el = $('k' + i), was = el.innerHTML;
     if (result === 'fail' && !note) return M.toast('Say in a few words what is wrong with the goods.', true);
     d.gone = true; M.nav(); undoable(el, result === 'pass' ? 'QC passed' : 'QC failed', result === 'pass' ? 'green' : 'red', d.no, function () { el.className = 'card pending';
     call('appQcCheck', { key: d.key, result: result, note: note }).then(function () { el.className = 'card'; el.innerHTML = '<span class="tag ' + (result === 'pass' ? 'green">QC passed ✓' : 'red">QC failed') + '</span> <b>' + h(d.no) + '</b>'; },
       function (e) { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; M.toast(d.no + ' was NOT saved: ' + e.message, true); if (M.tab() === 'sy13.qc' && !M.paged()) DRAW.qc(); }); },
-      function () { d.gone = false; M.nav(); if (M.tab() === 'sy13.qc' && !M.paged()) DRAW.qc(); }); }; });
+      function () { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; wire(); }); }; });
   all('.btn[data-f]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-f')), d = bad[i], dec = b.getAttribute('data-d'), note = $('fn' + i).value.trim(), el = $('f' + i), was = el.innerHTML;
     if (dec === 'accept' && !note) return M.toast('Say in a few words why it is accepted anyway.', true);
     d.gone = true; M.nav(); undoable(el, { reinspect: 'Back to QC', return: 'Returned to vendor', accept: 'Accepted anyway' }[dec], dec === 'accept' ? 'green' : 'amber', d.no, function () { el.className = 'card pending';
     call('appQcDecide', { key: d.key, decision: dec, note: note }).then(function () { el.className = 'card'; el.innerHTML = '<span class="tag green">' + { reinspect: 'Sent back for QC ✓', return: 'Returned to vendor ✓', accept: 'Accepted ✓' }[dec] + '</span> <b>' + h(d.no) + '</b>'; },
       function (e) { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; M.toast(d.no + ' was NOT saved: ' + e.message, true); if (M.tab() === 'sy13.qc' && !M.paged()) DRAW.qc(); }); },
-      function () { d.gone = false; M.nav(); if (M.tab() === 'sy13.qc' && !M.paged()) DRAW.qc(); }); }; }); };
+      function () { d.gone = false; M.nav(); el.className = 'card'; el.innerHTML = was; wire(); }); }; }); } };
 
 // ---- 2 · check new designs ----
 DRAW.confirm = function () { var list = (S.check || []).filter(function (d) { return !d.gone; });
@@ -138,12 +138,12 @@ DRAW.confirm = function () { var list = (S.check || []).filter(function (d) { re
     return '<div class="card" id="c' + i + '" data-find="' + findAttr(d) + '">' + dhead(d, 'qc_ok', 'By ' + h(d.entered_by) + ', ' + h(d.entered_at) + (d.in_erp === 'yes' ? '' : ' · not in the ERP list yet')) + photoBox(d) +
       (d.mine ? '<p class="line">' + summary(d.attrs) + '</p><p class="muted">You entered this one, so someone else in Design has to check it.</p>'
         : '<details style="margin-top:12px"><summary><span>' + summary(d.attrs) + '</span><span class="tag">Change</span></summary>' + selects(d.attrs, 'c' + i) + '</details><button class="btn go" data-i="' + i + '">Confirm</button>') + '</div>'; }).join('') + M.foot();
-  fillPhotos(); wireSearch(); M.perf();
-  all('.btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), d = list[i], card = $('c' + i), was = card.innerHTML, attrs = readSelects('c' + i);
+  fillPhotos(); wireSearch(); M.perf(); wire();
+  function wire() { all('.btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), d = list[i], card = $('c' + i), was = card.innerHTML, attrs = readSelects('c' + i);
     d.gone = true; M.nav(); undoable(card, 'Confirmed', 'green', d.no, function () { card.className = 'card pending';
     call('appConfirmDesign', { key: d.key, attrs: attrs }).then(function () { card.className = 'card'; card.innerHTML = '<span class="tag green">Confirmed ✓</span> <b>' + h(d.no) + '</b>'; },
       function (e) { d.gone = false; M.nav(); card.className = 'card'; card.innerHTML = was; M.toast(d.no + ' was NOT confirmed: ' + e.message, true); if (M.tab() === 'sy13.confirm' && !M.paged()) DRAW.confirm(); }); },
-      function () { d.gone = false; M.nav(); if (M.tab() === 'sy13.confirm' && !M.paged()) DRAW.confirm(); }); }; }); };
+      function () { d.gone = false; M.nav(); card.className = 'card'; card.innerHTML = was; wire(); }); }; }); } };
 
 // ---- 3 · differences ----
 DRAW.differences = function () { var rows = S.diffs || [], when = S.next_check ? ' (about ' + h(S.next_check) + ')' : '';
