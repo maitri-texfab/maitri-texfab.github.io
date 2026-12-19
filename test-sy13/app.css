@@ -132,3 +132,14 @@ details[open] summary { margin-bottom: 12px; }
 .rp { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid #e3def0; border-radius: 12px; font-size: 14px; margin: 0; }
 .rp input { width: 18px; height: 18px; margin: 0; accent-color: var(--purple); }
 .card .chev { color: #8a82a8; font-size: 20px; }
+
+/* UI round (19 Dec): card heads, status pills, Undo, list search, ageing chips, who line */
+.dhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dsub { font-size: 14px; color: #3a3358; margin-top: 4px; }
+.photo { max-height: 420px; }
+.undo { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.lsearch { margin: 0 0 12px; }
+.age { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); color: #3a3358; }
+.age.amber { background: #FFF6CC; color: #6b4e00; } .age.red { background: var(--red); color: #fff; }
+.who { margin: 0 2px 12px; } .who .rolechips { margin-top: 6px; }
+.card .btn { min-height: 48px; }
