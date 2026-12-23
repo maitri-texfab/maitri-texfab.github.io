@@ -9,10 +9,11 @@
 //   · Only the sy13 module is loaded, pointed at the TEST script; no token goes to the live SY-13 or the purchase engine from here.
 //   · No service worker here: the live worker's cache cleanup would delete a second cache on this site, and a TEST
 //     worker would delete the live one. This page is always fetched from the network.
-//   · Then the frame (shell.js: the REDESIGNED frame from mis/product/company-app/src, not the live one) is started, and Google's sign-in after it.
+//   · Then the database layer (P-1, S-322: vendor/firebase.js + db.js, the TEST database), the frame (shell.js from
+//     mis/product/company-app/src), and Google's sign-in after it. Photos, Differences and Not logged still go to the TEST engine.
 (function () {
   var KEY = 'maitri.test-sy13.exec';
-  var CLIENT_ID = '450946631995-tvnhp1ug4f1ut5ojombndkg6l11sodt4.apps.googleusercontent.com', VERSION = 'sy13 TEST · frame + sy13.js from maitri-claude 1bc4203', PINS = '1facc86ea44e79fed513a1e071735bbc8aee3cfd7f3f895f467bea2438d672f0'.split(',');
+  var CLIENT_ID = '450946631995-tvnhp1ug4f1ut5ojombndkg6l11sodt4.apps.googleusercontent.com', VERSION = 'sy13 TEST · database (P-1) · from maitri-claude 3e8da0e', PINS = '1facc86ea44e79fed513a1e071735bbc8aee3cfd7f3f895f467bea2438d672f0'.split(',');
   var OK = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/;
   function get() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
   function put(v) { try { localStorage.setItem(KEY, v); return true; } catch (e) { return false; } }
@@ -62,13 +63,17 @@
       version: VERSION,
       clientId: CLIENT_ID,
       domain: 'maitri.in',
-      modules: [{ id: 'sy13', src: 'modules/sy13.js', endpoint: exec }]
+      modules: [{ id: 'sy13', src: 'modules/sy13.js', endpoint: exec, db: true }],
+      // P-1 (S-322): the TEST database. Public by design (it is the app's web config); the key is locked to this site and
+      // three Google APIs, and the database's access rules are the gate. database 'test': never the live (default) one.
+      firebase: {"apiKey": "AIzaSyDfezC8JtOIcS89xgPgoYeTB3ji_zj_QKk", "authDomain": "maitri-app-511507.firebaseapp.com", "projectId": "maitri-app-511507", "storageBucket": "maitri-app-511507.firebasestorage.app", "messagingSenderId": "450946631995", "appId": "1:450946631995:web:487c7a354319947ebc4f1e", "database": "test"}
     };
-    var s = document.createElement('script'); s.src = 'shell.js';
-    s.onload = function () {
-      var g = document.createElement('script'); g.src = 'https://accounts.google.com/gsi/client'; g.async = true; document.head.appendChild(g);
-    };
-    document.head.appendChild(s);
+    // the database layer first (self-hosted Firebase, then db.js), then the frame, then Google's sign-in
+    var order = ['vendor/firebase.js', 'db.js', 'shell.js'];
+    (function next(i) { var s = document.createElement('script'); s.src = order[i];
+      s.onload = function () { if (i + 1 < order.length) return next(i + 1);
+        var g = document.createElement('script'); g.src = 'https://accounts.google.com/gsi/client'; g.async = true; document.head.appendChild(g); };
+      document.head.appendChild(s); })(0);
     band('TEST · product master · ' + VERSION);
   }
 

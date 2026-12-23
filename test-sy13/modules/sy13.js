@@ -290,6 +290,7 @@ function setIndex(names, stamp) { IDX = names.map(function (n) { return { no: n,
 function start(again) {
   if (!S) { try { var kept = JSON.parse(localStorage.getItem(KEY) || 'null'); if (kept && kept.can && kept.email === M.email()) { S = kept; S.check = []; S.qc = { check: [], failed: [] }; S.diffs = []; S.rates = { waiting: [], erp: [], recent: [] }; S.notes = []; if (kept.names) setIndex(kept.names, kept.stamp); M.go(); M.sync('Refreshing\u2026'); } } catch (e) { /* nothing remembered */ } }
   return call('appStart').then(function (s) { var had = IDX; S = s; M.showPerf(S.owner); M.sync(''); remember(); if ((S.notes || []).length) M.toast('For MIS: ' + S.notes.join(' \u00b7 ')); inboxNotes(S.inbox);
+    if (S.diffs_later) call('appDiffs').then(function (r) { S.diffs = r; M.nav(); if (M.tab() === 'sy13.differences' && !M.paged()) DRAW.differences(); }, function (e) { M.toast('Differences could not be loaded: ' + e.message, true); });   // P-1: from the engine, after the page opens
     call('appIndex', { have: IDX ? STAMP : '' }).then(function (x) { if (x.same) return; setIndex(x.names, x.stamp); remember(); if (!M.paged() && M.tab() === 'sy13.edit') { if ($('q') && $('q')._redraw && $('q').value) $('q')._redraw(); else DRAW.edit(); } },
       function (e) { if (!had) M.toast('The list of designs could not be loaded: ' + e.message, true); }); });
 }
