@@ -20,10 +20,10 @@ function draw() {
   v.innerHTML = '<div class="card"><h3>Upload an ERP export</h3>' +
     '<label>What is it?</label><select id="e_kind"><option value="">— choose —</option>' + S.kinds.map(function (k) { return '<option value="' + h(k) + '">' + h(NAMES[k] || k) + '</option>'; }).join('') + '</select>' +
     '<label>Financial year</label><select id="e_fy">' + S.fys.slice().reverse().map(function (f) { return '<option>' + h(f) + '</option>'; }).join('') + '</select>' +
-    '<label>The Excel file from the ERP (up to ' + S.max_mb + ' MB)</label><input id="e_file" type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">' +
+    '<label>The Excel file from the ERP (up to ' + h(S.max_mb) + ' MB)</label><input id="e_file" type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">' +
     '<p id="e_msg" class="muted"></p><button id="e_go" type="button" class="primary">Upload</button></div>' +
     '<div class="card"><h3>Recent uploads</h3>' + (S.recent.length ? S.recent.map(function (u) {
-      return '<div class="row"><b>' + h(NAMES[u.kind] || u.kind) + ' · ' + h(u.fy) + '</b><br><span class="muted">' + h(u.file) + ' · ' + mb(u.size) + ' · ' + h(when(u.at)) + ' · ' + h(String(u.by).split('@')[0]) + '</span><br>' +
+      return '<div class="row"><b>' + h(NAMES[u.kind] || u.kind) + ' · ' + h(u.fy) + '</b><br><span class="muted">' + h(u.file) + ' · ' + h(mb(Number(u.size) || 0)) + ' · ' + h(when(u.at)) + ' · ' + h(String(u.by).split('@')[0]) + '</span><br>' +
         h(STATUS[u.status] || u.status) + (u.note ? ' · ' + h(u.note) : '') + '</div>'; }).join('') : '<p class="muted">Nothing uploaded yet.</p>') + '</div>';
   $('e_go').onclick = go;
 }
