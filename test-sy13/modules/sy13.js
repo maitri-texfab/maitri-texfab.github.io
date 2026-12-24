@@ -10,7 +10,14 @@
 // names, so the finder offers it by itself when such a code is typed.
 (function () {
 var M = window.MAITRI, $ = M.$, h = M.h, all = M.all;
-function call(name, arg) { return def.call(name, arg); }   // the frame gives this module its engine when it registers
+function call(name, arg) {   // the frame gives this module its engine when it registers
+  var f = arg && arg.photo && arg.photo.file;   // S-335 r5: the full-size original travels with the save (into Drive); the 1,000 px copy goes to ImageKit
+  if (!(typeof Blob !== 'undefined' && f instanceof Blob)) return def.call(name, arg);
+  if (f.size > 20000000) return Promise.reject(new Error('The photo is larger than 20 MB. Choose a smaller one.'));
+  return new Promise(function (ok, bad) { var fr = new FileReader(); fr.onerror = function () { bad(new Error('The photo could not be read. Choose it again.')); };
+    fr.onload = function () { ok(String(fr.result).split(',')[1]); }; fr.readAsDataURL(f); }).then(function (b64) {
+    var a = Object.assign({}, arg, { photo: { type: arg.photo.type, b64: arg.photo.b64 }, original: { type: f.type || ({ heic: 'image/heic', heif: 'image/heif', png: 'image/png', webp: 'image/webp' })[String(f.name || '').split('.').pop().toLowerCase()] || 'image/jpeg', b64: b64 } });
+    return def.call(name, a); }); }
 var S = null;            // what appStart gave: who I am, what I may do, the six lists, my lists of work
 var IDX = null;          // every design: [{ no, key, s }], for finding one on the phone
 var FAILED = [], DRAW = {};
@@ -39,7 +46,7 @@ function readPhoto(file) { return new Promise(function (ok, bad) { var fr = new 
   fr.readAsDataURL(file); }); }
 function photoTile(id, text) { return '<label class="tile" id="' + id + '_tile"><input type="file" accept="image/*" id="' + id + '"><span id="' + id + '_text">' + text + '</span><small>Camera, gallery or a file</small></label><div id="' + id + '_prev"></div>'; }
 function wirePhoto(id, hold) { $(id).onchange = function () { var f = this.files && this.files[0]; if (!f) return; $(id + '_text').textContent = 'Reading the photo…';
-  readPhoto(f).then(function (p) { hold.photo = { type: p.type, b64: p.b64 }; hold.preview = p.preview; $(id + '_prev').innerHTML = '<img class="photo" src="' + p.preview + '" alt="the photo chosen">'; $(id + '_text').textContent = 'Photo chosen ✓ Tap to change it'; },
+  readPhoto(f).then(function (p) { hold.photo = { type: p.type, b64: p.b64, file: f }; hold.preview = p.preview; $(id + '_prev').innerHTML = '<img class="photo" src="' + p.preview + '" alt="the photo chosen">'; $(id + '_text').textContent = 'Photo chosen ✓ Tap to change it'; },
     function (e) { $(id + '_text').textContent = 'Tap to add a photo'; M.toast(e.message, true); }); }; }
 /** Finding a design: on the phone, in the list of names, as you type. `pick({ no, key })`. */
 function find(q, limit) { var want = loose(q), a = [], b = [], k = keyOf(q); if (/^TEST-[A-Z0-9().-]+$/.test(k)) return [{ no: k, key: k, test: true }]; if (!IDX || want.length < 2) return [];
@@ -88,7 +95,7 @@ function designForm(d) { var hold = { photo: null }, st = d.status === 'confirme
   $('view').innerHTML = '<div class="card"><div class="muted">' + st + '</div>' + photoBox(d) + (S.can.edit ? photoTile('ph', d.has_photo ? 'Tap to change the photo' : 'Tap to add a photo') + selects(d.attrs, 'edit') : '<p class="line">' + summary(d.attrs) + '</p>') + '</div>' +
     (S.can.edit ? '<div style="height:70px"></div><div class="dock"><button class="btn" id="save">Save the changes</button></div>' : '');
   fillPhotos(); if (!S.can.edit) return; wirePhoto('ph', hold);
-  $('save').onclick = function () { press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓' + (hold.photo ? ' The new photo shows after the next hourly check.' : ''));
+  $('save').onclick = function () { press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓' + '');
     if (S.check && !r.test && r.status === 'qc_ok') { S.check = S.check.filter(function (q) { return q.key !== r.key; }); r.mine = true; S.check.push(r); } if (M.paged() === d.no) designForm(r); }); }; }
 
 // ---- UI round (Tanmay 19 Dec): one card head, status pills, Undo instead of an instant save, search on every work list ----
