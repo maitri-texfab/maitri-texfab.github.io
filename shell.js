@@ -18,7 +18,7 @@
   function mark() { $('busy').className = flying > 0 ? 'on' : ''; }
   function toast(msg, bad) { var t = $('toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, bad ? 9000 : 3500); }
   function sync(text) { $('sync').textContent = text || ''; }
-  function perf() { var p = $('perf'); if (p && showPerf) p.textContent = CFG.version + ' · last answer: ' + lastPerf; }
+  function perf() { var p = $('perf'); if (p && showPerf) p.textContent = CFG.version + ' · last answer: ' + lastPerf + (window.MAITRI_DB && window.MAITRI_DB.last ? ' · ' + window.MAITRI_DB.last : ''); }
   /** A button that sends something: it turns into "Saving…" at once, and comes back if the engine says no. */
   function press(btn, call, name, arg, then, label) { var was = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>' + (label || 'Saving…');
     call(name, arg).then(function (r) { btn.disabled = false; btn.innerHTML = was; then(r); }, function (e) { btn.disabled = false; btn.innerHTML = was; toast(e.message, true); }); }
@@ -44,7 +44,9 @@
   window.onGoogleLibraryLoad = function () {
     google.accounts.id.initialize({ client_id: CFG.clientId, callback: onCredential, auto_select: true, cancel_on_tap_outside: false, use_fedcm_for_prompt: true, hd: CFG.domain });
     gisReady = true; if (!$('gate').hidden) button(); };
-  function signOut() { TOKEN = null; MODS.forEach(function (m) { try { if (m.forget) m.forget(); } catch (e) { console.error('Maitri app: module ' + m.id + ' could not forget: ' + String(e && e.message || e)); } }); if (gisReady) google.accounts.id.disableAutoSelect(); location.reload(); }
+  function signOut() { TOKEN = null; MODS.forEach(function (m) { try { if (m.forget) m.forget(); } catch (e) { console.error('Maitri app: module ' + m.id + ' could not forget: ' + String(e && e.message || e)); } }); if (gisReady) google.accounts.id.disableAutoSelect();
+    // P-1: the database layer wipes what the phone kept and signs out first (TEST page only; absent on the live app)
+    var db = window.MAITRI_DB; (db ? db.forget() : Promise.resolve()).then(function () { location.reload(); }, function () { location.reload(); }); }
 
   // ---- a module that fails stays inside its own tabs (Admin 2, 10 Nov 2026) ----
   // Every call from the frame into a module goes through guard(). A module whose code throws (tabs, count, draw, menu and a menu
@@ -127,7 +129,7 @@
     showPerf: function (on) { showPerf = !!on; },
     /** A module says what it is: { id, start(again) → Promise, tabs() → [{ id, name, title, icon, section: { id, name, icon }, count(), draw() }], forget(),
      *  menu() → [{ label, run() }]: lines for the account sheet }. */
-    register: function (def) { var c = def && typeof def === 'object' ? CFG.modules.filter(function (m) { return m.id === def.id; })[0] : null; if (!c) return; def.call = api(c.endpoint); MODS.push(def);
+    register: function (def) { var c = def && typeof def === 'object' ? CFG.modules.filter(function (m) { return m.id === def.id; })[0] : null; if (!c) return; def.call = window.MAITRI_DB && c.db ? window.MAITRI_DB.wrap(api(c.endpoint), function () { return TOKEN ? TOKEN.jwt : ''; }) : api(c.endpoint); /* P-1: the database for this module, when the page loads it */ MODS.push(def);
       var p = guard(def, 'start', function () { return def.start(false); }, null);
       Promise.resolve(p).then(redraw, function (e) { if (!$('gate').hidden) return; toast(String(e && e.message || e), true); redraw(); if (!tabs().length) $('view').innerHTML = '<div class="card">' + h(String(e && e.message || e)) + '</div>'; }); } };
   function boot() { started = true; CFG.modules.forEach(function (m) { var s = document.createElement('script'); s.src = m.src; s.onerror = function () { toast('A part of the app could not be loaded. Check the internet and open the app again.', true); }; document.head.appendChild(s); }); }
