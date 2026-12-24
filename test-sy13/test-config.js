@@ -8,7 +8,7 @@
 //     address stays on the server and is no longer asked for or kept in the browser.
 //   · No Firebase, no Apps Script address on this page. No service worker (same reason as before: the live worker's cache).
 (function () {
-  var CLIENT_ID = '450946631995-tvnhp1ug4f1ut5ojombndkg6l11sodt4.apps.googleusercontent.com', VERSION = 'sy13 TEST · Supabase (P-1) · S-327';
+  var CLIENT_ID = '450946631995-tvnhp1ug4f1ut5ojombndkg6l11sodt4.apps.googleusercontent.com', VERSION = 'sy13 TEST · Supabase (P-1) · S-331';
   var ENDPOINT = 'https://oavfitcizygibyhgcikb.supabase.co/functions/v1/api?area=test';
   try { localStorage.removeItem('maitri.test-sy13.exec'); } catch (e) { /* nothing kept */ }
   document.title = 'TEST · product master';
@@ -18,7 +18,7 @@
     b.textContent = text; document.body.appendChild(b);
   }
   window.MAITRI_CONFIG = { version: VERSION, clientId: CLIENT_ID, domain: 'maitri.in',
-    modules: [{ id: 'sy13', src: 'modules/sy13.js', endpoint: ENDPOINT }] };
+    modules: [{ id: 'sy13', src: 'modules/sy13.js', endpoint: ENDPOINT }, { id: 'erp', src: 'modules/erp.js', endpoint: ENDPOINT }] };   // S-331: ERP uploads (Admin, TEST)
   var s = document.createElement('script'); s.src = 'shell.js';
   s.onload = function () { var g = document.createElement('script'); g.src = 'https://accounts.google.com/gsi/client'; g.async = true; document.head.appendChild(g); };
   document.head.appendChild(s);
