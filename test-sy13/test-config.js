@@ -8,7 +8,7 @@
 //     address stays on the server and is no longer asked for or kept in the browser.
 //   · No Firebase, no Apps Script address on this page. No service worker (same reason as before: the live worker's cache).
 (function () {
-  var CLIENT_ID = '450946631995-tvnhp1ug4f1ut5ojombndkg6l11sodt4.apps.googleusercontent.com', VERSION = 'sy13 TEST · Supabase (P-1) · S-331';
+  var CLIENT_ID = '450946631995-tvnhp1ug4f1ut5ojombndkg6l11sodt4.apps.googleusercontent.com', VERSION = 'sy13 TEST · Supabase (P-1) · S-338 · 69aec51';
   var ENDPOINT = 'https://oavfitcizygibyhgcikb.supabase.co/functions/v1/api?area=test';
   try { localStorage.removeItem('maitri.test-sy13.exec'); } catch (e) { /* nothing kept */ }
   document.title = 'TEST · product master';

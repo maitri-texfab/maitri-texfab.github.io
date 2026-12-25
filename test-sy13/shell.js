@@ -9,7 +9,7 @@
 //     says which tabs a person has.
 //   · A department is a module: one file under modules/ and one line in config.js. The frame is not touched to add one.
 (function () {
-  var CFG = window.MAITRI_CONFIG, MODS = [], TAB = '', LASTTAB = {}, PAGE = null, flying = 0, TOKEN = null, started = false, gisReady = false, toastTimer = 0, renewTimer = 0, lastPerf = '', showPerf = false, swReg = null;
+  var CFG = window.MAITRI_CONFIG, MODS = [], TAB = '', LASTTAB = {}, PAGE = null, flying = 0, TOKEN = null, started = false, gisReady = false, toastTimer = 0, renewTimer = 0, lastPerf = '', showPerf = false, swReg = null, perfNote = '';
   var $ = function (id) { return document.getElementById(id); };
   function h(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
@@ -18,7 +18,7 @@
   function mark() { $('busy').className = flying > 0 ? 'on' : ''; }
   function toast(msg, bad) { var t = $('toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, bad ? 9000 : 3500); }
   function sync(text) { $('sync').textContent = text || ''; }
-  function perf() { var p = $('perf'); if (p && showPerf) p.textContent = CFG.version + ' · last answer: ' + lastPerf + (window.MAITRI_DB && window.MAITRI_DB.last ? ' · ' + window.MAITRI_DB.last : ''); }
+  function perf() { var p = $('perf'); if (p && showPerf) p.textContent = CFG.version + ' · last answer: ' + lastPerf + (window.MAITRI_DB && window.MAITRI_DB.last ? ' · ' + window.MAITRI_DB.last : '') + (perfNote ? ' · ' + perfNote : ''); }
   /** A button that sends something: it turns into "Saving…" at once, and comes back if the engine says no. */
   function press(btn, call, name, arg, then, label) { var was = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>' + (label || 'Saving…');
     call(name, arg).then(function (r) { btn.disabled = false; btn.innerHTML = was; then(r); }, function (e) { btn.disabled = false; btn.innerHTML = was; toast(e.message, true); }); }
@@ -127,6 +127,7 @@
   var M = window.MAITRI = { cfg: CFG, $: $, h: h, all: all, toast: toast, sync: sync, press: press, send: send, page: page, go: go, nav: nav, perf: perf,
     foot: function () { return '<div id="perf"></div>'; }, flying: function () { return flying; }, paged: function () { return PAGE; }, tab: function () { return TAB; }, email: function () { return TOKEN ? TOKEN.email : ''; },
     showPerf: function (on) { showPerf = !!on; },
+    note: function (t) { perfNote = String(t || ''); perf(); },   // 26 Dec: a module's own line on how its opening went (the owner sees it)
     /** A module says what it is: { id, start(again) → Promise, tabs() → [{ id, name, title, icon, section: { id, name, icon }, count(), draw() }], forget(),
      *  menu() → [{ label, run() }]: lines for the account sheet }. */
     register: function (def) { var c = def && typeof def === 'object' ? CFG.modules.filter(function (m) { return m.id === def.id; })[0] : null; if (!c) return; def.call = window.MAITRI_DB && c.db ? window.MAITRI_DB.wrap(api(c.endpoint), function () { return TOKEN ? TOKEN.jwt : ''; }) : api(c.endpoint); /* P-1: the database for this module, when the page loads it */ MODS.push(def);
