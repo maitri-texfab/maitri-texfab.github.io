@@ -54,6 +54,13 @@ function sendOriginals() {
 var S = null;            // what appStart gave: who I am, what I may do, the six lists, my lists of work
 var IDX = null;          // every design: [{ no, key, s }], for finding one on the phone
 var FAILED = [], DRAW = {};
+// 26 Dec (seamless opening, plan handoffs/2026-12-26-seamless-app-plan.md): a read already on its way is not sent again — a
+// second ask waits for the same answer; AT says when each copy in memory was read, so a page draws from it at once and
+// refreshes it in the background only when it is older than its limit.
+var FLY = {}, AT = {}, OPENING = false;   // OPENING: appOpen is on its way, and it brings the counts, so no page asks for them meanwhile
+function read(name, arg) { var k = name + ' ' + JSON.stringify(arg === undefined ? null : arg); if (FLY[k]) return FLY[k];
+  var p = call(name, arg), done = function () { delete FLY[k]; }; FLY[k] = p; p.then(done, done); return p; }
+function stale(what, ms) { return !AT[what] || Date.now() - AT[what] > ms; }
 function keyOf(no) { return String(no).replace(/\s+/g, '').toUpperCase(); }
 /** A code as it is searched: letters and digits only, the zeros in front of the number dropped, so "kt 12" finds "KT - 0012". */
 function loose(s) { return String(s).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^([A-Z]*)0+(\d)/, '$1$2'); }
@@ -95,7 +102,7 @@ function finder(id, pick, keep) { var box = $(id), hits = $(id + '_hits');
 
 // ---- Designs › Log: what the ERP bought that nobody logged, then the form ----
 var NL = null, NLERR = '';
-function loadNotLogged(force) { if (NL && !force) return Promise.resolve(NL); return call('appNotLogged').then(function (r) { NL = r; NLERR = ''; return r; }, function (e) { NLERR = e.message; return null; }); }
+function loadNotLogged(force) { if (NL && !force) return Promise.resolve(NL); return read('appNotLogged').then(function (r) { NL = r; NLERR = ''; AT.nl = Date.now(); return r; }, function (e) { NLERR = e.message; return null; }); }
 DRAW.log = function (again) {
   var hold = { photo: again ? again.arg.photo : null, preview: again ? again.preview : '' }, nl = (NL || []).filter(function (x) { return !IDX || !IDX.some(function (q) { return q.key === keyOf(x.no); }); });
   var strip = NL === null ? (NLERR ? '<div class="card muted">Bought-not-logged list could not load: ' + h(NLERR) + '</div>' : '<div class="skel" style="height:70px"></div>')
@@ -265,7 +272,7 @@ function listChange(a, v, action, sure) { (LISTBUSY[a] = LISTBUSY[a] || {})[v] =
 
 // ---- Rates › Propose: confirmed designs with no rate yet; any other design by its number ----
 var PROP = null;
-RATE.propose = function () { if (PROP === null) { $('rbody').innerHTML = '<div class="skel"></div><div class="skel"></div>'; call('appToPropose').then(function (r) { PROP = r; if (M.tab() === 'sy13.propose' && !M.paged()) DRAW.propose(); }, function (e) { $('rbody').innerHTML = '<div class="card muted">' + h(e.message) + '</div>'; }); return; }
+RATE.propose = function () { if (PROP === null) { $('rbody').innerHTML = '<div class="skel"></div><div class="skel"></div>'; read('appToPropose').then(function (r) { PROP = r; if (M.tab() === 'sy13.propose' && !M.paged()) DRAW.propose(); }, function (e) { $('rbody').innerHTML = '<div class="card muted">' + h(e.message) + '</div>'; }); return; }
   $('rbody').innerHTML = '<p class="muted" style="margin:2px 4px 10px">A–D are the rates for customer grades A, B, C and D. They go to Vikram for approval.</p>' +
     (PROP.length ? searchBox(Math.min(PROP.length, 40)) + PROP.slice(0, 40).map(function (d, i) { return '<div class="card" id="p' + i + '" data-find="' + findAttr(d) + '">' + dhead(d, 'confirmed') + photoBox(d) + rateInputs('p' + i + '_') + '<button class="btn" data-i="' + i + '">Send to Vikram</button></div>'; }).join('') : '<div class="card">No confirmed design is waiting for rates.</div>') +
     '<div class="sect" style="margin-top:16px">Another design</div><div id="other"></div>';
@@ -289,18 +296,23 @@ function ctrlTap(s) { if (!s) return; if (s.open) return M.go('sy13.' + ({ not_l
   call('appControlList', { step: s.id }).then(function (r) { if (M.paged() !== s.label) return;
     $('view').innerHTML = '<p class="muted" style="margin:2px 4px 10px">Waiting at this step, oldest first. Read only.</p>' + (r.rows.length ? '<div class="card">' + r.rows.map(function (x) { return '<div class="hrow"><div style="flex:1"><div style="font-weight:600">' + h(x.item) + '</div>' + (x.note ? '<div class="muted" style="font-size:12px">' + h(x.note) + '</div>' : '') + '</div><div style="text-align:right" class="muted"><div style="font-size:12px">' + h(x.who) + '</div><div style="font-size:11px">' + h(x.since) + '</div></div></div>'; }).join('') + '</div>' : '<div class="card">Nothing waiting.</div>'); },
     function (e) { if (M.paged() === s.label) $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); }
-DRAW.control = function () { $('view').innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
-  call('appControl').then(function (c) { CTRL = c; if (M.tab() !== 'sy13.control' || M.paged()) return; var by = {}; c.steps.forEach(function (s) { by[s.id] = s; });
+// 26 Dec (seamless opening): the counts come with the opening (appOpen) and are kept on the phone (counts only), so the page
+// draws at once; it is read again in the background when older than 30 s. The not-logged count likewise (60 s).
+var NLC = null;
+function drawCtrl(c) { if (M.tab() !== 'sy13.control' || M.paged()) return; var by = {}; c.steps.forEach(function (s) { by[s.id] = Object.assign({}, s); });
+  if (NLC && by.not_logged && by.not_logged.pending) { by.not_logged.n = NLC.n; by.not_logged.oldest = NLC.oldest; by.not_logged.pending = false; }
+  c = Object.assign({}, c, { steps: c.steps.map(function (s) { return by[s.id]; }) });
     var n = function (s) { return s.n === null ? (s.pending ? '…' : '?') : s.n; }, live = function (s) { return s.open || s.list; };
     var tile = function (s, lab, sub, red, val) { return '<div class="card' + (live(s) ? ' tap' : ' muted-step') + '" data-step="' + s.id + '"><div class="big' + (red ? ' red' : '') + '">' + (val === undefined ? n(s) : val) + '</div><div style="font-size:13px;font-weight:600">' + lab + '</div><div class="muted" style="font-size:11px">' + sub + '</div></div>'; };
     $('view').innerHTML = whoLine() + '<div class="tiles">' + tile(by.not_logged, 'Not logged', 'bought, not in master', by.not_logged.n > 0) + tile(by.qc, 'Waiting for QC', 'logged, goods not checked') + tile(by.qc_failed, 'QC failed', 'waiting for a decision', by.qc_failed.n > 0) + tile(by.confirm, 'To confirm', 'QC passed, not checked') + tile(by.approve, 'Rates waiting', 'proposed, not approved') + tile(by.erp, 'ERP overdue', 'approved over a day ago', by.erp.late > 0, by.erp.late) + '</div>' +
       '<div class="card"><div class="sect" style="margin:0 0 4px">By step · oldest waiting</div>' + c.steps.map(function (s) { return '<div class="hrow' + (live(s) ? ' tap' : ' muted-step') + '" data-step="' + s.id + '"><div style="flex:1"><div style="font-weight:600;font-size:14px">' + h(s.label) + '</div><div class="muted" style="font-size:12px">' + h(s.owner) + '</div></div><div style="text-align:right"><div style="font-weight:600">' + n(s) + '</div><div style="font-size:11px">' + age(s.oldest) + (s.late ? ' <span class="muted">· ' + s.late + ' late</span>' : '') + '</div></div>' + (live(s) ? '<span class="chev">›</span>' : '') + '</div>'; }).join('') + '</div>' + '<p class="muted" style="font-size:11px;margin:4px 6px">Counts as of ' + h(new Date(c.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })) + (c.took ? ' · built in ' + (c.took.total_ms / 1000).toFixed(1) + ' s' + (c.took.parts ? ' (' + Object.keys(c.took.parts).filter(function (k) { return c.took.parts[k] >= 100; }).map(function (k) { return k + ' ' + (c.took.parts[k] / 1000).toFixed(1); }).join(', ') + ')' : '') : '') + '<span id="nlms"></span>' + (c.cached ? ' · shared' : '') + '</p>' + M.foot(); M.perf();
     all('[data-step]').forEach(function (el) { el.onclick = function () { ctrlTap(by[el.getAttribute('data-step')]); }; });
-    // 5 Dec: the not-logged count comes from BigQuery AFTER the page is drawn, so nobody waits for it to open the app
-    if (by.not_logged.pending) call('appNotLoggedCount').then(function (r) { by.not_logged.n = r.n; by.not_logged.oldest = r.oldest; by.not_logged.pending = false; if (M.tab() !== 'sy13.control' || M.paged()) return;
-      all('[data-step="not_logged"]').forEach(function (el) { var b = el.querySelector('.big'); if (b) { b.textContent = r.n; b.className = 'big' + (r.n > 0 ? ' red' : ''); } else { var v = el.querySelectorAll('div[style*="text-align:right"] div'); if (v[0]) v[0].textContent = r.n; if (v[1]) v[1].textContent = r.oldest ? 'oldest ' + r.oldest : ''; } });
-      var m = $('nlms'); if (m) m.textContent = ' · ERP purchase check ' + (r.ms / 1000).toFixed(1) + ' s'; }, function () { by.not_logged.pending = false; }); },
-    function (e) { $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); };
+  var m = $('nlms'); if (m && NLC) m.textContent = ' · ERP purchase check ' + (Number(NLC.ms) / 1000).toFixed(1) + ' s';
+  // 5 Dec: the not-logged count is read AFTER the page is drawn, so nobody waits for it to open the app
+  if (by.not_logged && by.not_logged.pending && !OPENING && stale('nlc', 60000)) read('appNotLoggedCount').then(function (r) { NLC = r; AT.nlc = Date.now(); remember(); if (CTRL) drawCtrl(CTRL); }, function () { /* the tile keeps its "…" */ }); }
+DRAW.control = function () { if (CTRL) drawCtrl(CTRL); else $('view').innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
+  if (!OPENING && (!CTRL || stale('ctrl', 30000))) read('appControl').then(function (c) { CTRL = c; AT.ctrl = Date.now(); remember(); drawCtrl(c); },
+    function (e) { if (!CTRL && M.tab() === 'sy13.control' && !M.paged()) $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); };
 // ---- Admin › People: who has which roles; Admin adds people and changes roles here (3 Dec 17:27) ----
 var PEOPLE = null;
 function personForm(p) { var isNew = !p, d = PEOPLE.defs, has = function (id) { return !isNew && p.ids.indexOf(id) >= 0; };
@@ -309,14 +321,16 @@ function personForm(p) { var isNew = !p, d = PEOPLE.defs, has = function (id) { 
     d.map(function (r) { return '<label class="rp"><input type="checkbox" data-role="' + h(r.id) + '"' + (has(r.id) ? ' checked' : '') + '><span>' + h(r.label) + '</span></label>'; }).join('') + '</div>' +
     '<button class="btn go" id="psave">' + (isNew ? 'Add person' : 'Save changes') + '</button><p class="muted" style="font-size:12px">The change shows the next time they open the app. Untick every role to take their access away.</p></div>');
   $('psave').onclick = function () { var roles = all('[data-role]').filter(function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-role'); });
-    press(this, 'appPeopleSave', { email: $('pe').value.trim(), name: $('pn').value.trim(), roles: roles }, function (r) { PEOPLE = r; M.toast((isNew ? 'Added ' : 'Saved ') + $('pe').value.trim() + ' ✓'); M.go('sy13.people'); }); }; }
-DRAW.people = function () { $('view').innerHTML = '<div class="skel"></div><div class="skel"></div>';
-  call('appPeople').then(function (p) { PEOPLE = p; if (M.tab() !== 'sy13.people' || M.paged()) return;
+    press(this, 'appPeopleSave', { email: $('pe').value.trim(), name: $('pn').value.trim(), roles: roles }, function (r) { PEOPLE = r; AT.people = Date.now(); M.toast((isNew ? 'Added ' : 'Saved ') + $('pe').value.trim() + ' ✓'); M.go('sy13.people'); }); }; }
+function drawPeople(p) { if (M.tab() !== 'sy13.people' || M.paged()) return;
     $('view').innerHTML = '<button class="btn go" id="padd" style="margin-bottom:12px">+ Add a person</button>' +
       (p.people.length ? p.people.map(function (x, i) { return '<div class="card tap" data-p="' + i + '"><div style="display:flex;align-items:center"><div style="flex:1"><div style="font-weight:600">' + h(x.name || x.email) + '</div><div class="muted" style="font-size:12px;margin-bottom:6px">' + h(x.email) + '</div></div><span class="chev">›</span></div><div class="rolechips">' + (x.roles.length ? x.roles.map(function (r) { return '<span>' + h(r) + '</span>'; }).join('') : '<em class="muted">no roles</em>') + '</div></div>'; }).join('') : '<div class="card">Nobody is on the People list yet.</div>') + M.foot();
     $('padd').onclick = function () { personForm(null); };
-    all('[data-p]').forEach(function (el) { el.onclick = function () { personForm(p.people[Number(el.getAttribute('data-p'))]); }; }); },
-    function (e) { $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); };
+    all('[data-p]').forEach(function (el) { el.onclick = function () { personForm(p.people[Number(el.getAttribute('data-p'))]); }; }); }
+// 26 Dec: the list in memory (read in the background after opening, never kept on the phone) draws at once; read again after 60 s.
+DRAW.people = function () { if (PEOPLE) drawPeople(PEOPLE); else $('view').innerHTML = '<div class="skel"></div><div class="skel"></div>';
+  if (!PEOPLE || stale('people', 60000)) read('appPeople').then(function (p) { PEOPLE = p; AT.people = Date.now(); drawPeople(p); },
+    function (e) { if (!PEOPLE && M.tab() === 'sy13.people' && !M.paged()) $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); };
 
 // ---- opening: what the phone remembers shows at once; the engine's answer follows ----
 var KEY = window.MAITRI_TEST ? 'maitri.sy13.test' : 'maitri.sy13';   // S-305: the TEST page (/test-sy13/, same site) keeps its own, never the live app's
@@ -324,15 +338,55 @@ var KEY = window.MAITRI_TEST ? 'maitri.sy13.test' : 'maitri.sy13';   // S-305: t
 function inboxNotes(rows) { var bad = (rows || []).filter(function (x) { return x.status !== 'waiting'; }), wait = (rows || []).filter(function (x) { return x.status === 'waiting'; });
   if (bad.length) M.toast('NOT saved: ' + bad.map(function (x) { return x.call + ' ' + x.key + ' (' + x.at + '): ' + x.note; }).join(' · '), true);
   else if (wait.length) M.toast(wait.length + (wait.length > 1 ? ' of your saves go' : ' of your saves goes') + ' into the master as soon as the check now running ends.'); }
-function remember() { try { localStorage.setItem(KEY, JSON.stringify({ email: S.email, can: S.can, lists: S.lists, labels: S.labels, attributes: S.attributes, ok_as_is: S.ok_as_is, owner: S.owner, names: IDX ? IDX.map(function (x) { return x.no; }) : null, stamp: IDX ? STAMP : '' })); } catch (e) { /* no room, or private mode */ } }
-var STAMP = '';   // the stamp of the design list the phone holds: the engine answers "same" to it and does not send the names again
+// What the phone keeps (26 Dec, the agent's call on Tanmay's ruling "take your call"): roles, the six lists, the design names,
+// the person's own work lists WITHOUT anyone's email, and the control-centre counts. Never a rate, the People list, the
+// not-logged list or Differences: those are read in the background after opening and held in memory only.
+function bare(list) { return (list || []).map(function (d) { var o = Object.assign({}, d); delete o.entered_by; delete o.confirmed_by; delete o.qc_by; delete o.decided_by; return o; }); }
+function remember() { try { localStorage.setItem(KEY, JSON.stringify({ email: S.email, can: S.can, lists: S.lists, labels: S.labels, attributes: S.attributes, ok_as_is: S.ok_as_is, owner: S.owner,
+  check: bare(S.check), qc: S.qc ? { check: bare(S.qc.check), failed: bare(S.qc.failed) } : null, ctrl: CTRL, nlc: NLC,
+  names: IDX ? IDX.map(function (x) { return x.no; }) : null, stamp: IDX ? STAMP : '' })); } catch (e) { /* no room, or private mode */ } }
+var STAMP = '';   // the stamp of the design list the phone holds: the server answers "same" to it, or sends only what changed since
 function setIndex(names, stamp) { IDX = names.map(function (n) { return { no: n, key: keyOf(n), s: loose(n) }; }); STAMP = stamp || ''; }
-function start(again) {
-  if (!S) { try { var kept = JSON.parse(localStorage.getItem(KEY) || 'null'); if (kept && kept.can && kept.email === M.email()) { S = kept; S.check = []; S.qc = { check: [], failed: [] }; S.diffs = []; S.rates = { waiting: [], erp: [], recent: [] }; S.notes = []; if (kept.names) setIndex(kept.names, kept.stamp); M.go(); M.sync('Refreshing\u2026'); } } catch (e) { /* nothing remembered */ } }
-  return call('appStart').then(function (s) { var had = IDX; S = s; M.showPerf(S.owner); M.sync(''); remember(); READY = true; setTimeout(sendOriginals, 2000);   /* S-335 r9: only once signed in */ if ((S.notes || []).length) M.toast('For MIS: ' + S.notes.join(' \u00b7 ')); inboxNotes(S.inbox);
-    if (S.diffs_later) call('appDiffs').then(function (r) { S.diffs = r; M.nav(); if (M.tab() === 'sy13.differences' && !M.paged()) DRAW.differences(); }, function (e) { M.toast('Differences could not be loaded: ' + e.message, true); });   // P-1: from the engine, after the page opens
-    call('appIndex', { have: IDX ? STAMP : '' }).then(function (x) { if (x.same) return; setIndex(x.names, x.stamp); remember(); if (!M.paged() && M.tab() === 'sy13.edit') { if ($('q') && $('q')._redraw && $('q').value) $('q')._redraw(); else DRAW.edit(); } },
-      function (e) { if (!had) M.toast('The list of designs could not be loaded: ' + e.message, true); }); });
+/** The design list's answer: "same", the whole list, or (26 Dec) only the designs changed since the phone's stamp. */
+function applyIdx(x) { if (!x || x.same) return false;
+  if (x.names) setIndex(x.names, x.stamp);
+  else if (x.changes) { var by = {}; (IDX || []).forEach(function (e) { by[e.key] = e; });
+    x.changes.forEach(function (c) { if (c.gone) delete by[c.k]; else by[c.k] = { no: c.no, key: c.k, s: loose(c.no) }; });
+    IDX = Object.keys(by).sort().map(function (k) { return by[k]; }); STAMP = x.stamp || ''; }
+  else return false;
+  if (!M.paged() && M.tab() === 'sy13.edit') { if ($('q') && $('q')._redraw && $('q').value) $('q')._redraw(); else DRAW.edit(); }
+  return true; }
+// The grey line (the owner's only) also says how this opening went: whether the phone's copy was used, when the first page
+// was drawn and when it was fresh (seconds from the page starting to load, so Google's sign-in is inside them), and the list.
+var CACHE = '', FIRST = 0, OPENNO = 0;   // OPENNO: only the newest opening's answer is used (Refresh during a slow opening sends a new one)
+function secs(ms) { return (ms / 1000).toFixed(1) + ' s'; }
+function opened(s, t0, old) { var x = s.idx; CTRL = s.ctrl || CTRL; NLC = s.nlc || NLC; if (s.ctrl) AT.ctrl = Date.now(); if (s.nlc) AT.nlc = Date.now();
+  delete s.idx; delete s.ctrl; delete s.nlc; S = s; M.showPerf(S.owner); M.sync(CACHE === 'kept' ? 'Updated ' + new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : ''); if (CACHE === 'kept') setTimeout(function () { if (/^Updated /.test($('sync').textContent)) M.sync(''); }, 4000);   /* only its own line: a "Saving…" stays */ READY = true; setTimeout(sendOriginals, 2000);   /* S-335 r9: only once signed in */ if ((S.notes || []).length) M.toast('For MIS: ' + S.notes.join(' \u00b7 ')); inboxNotes(S.inbox);
+  var changed = applyIdx(x); remember(); if (!FIRST) FIRST = performance.now();
+  if (M.note) M.note('cache ' + CACHE + ' \u00b7 first page ' + secs(FIRST) + ' \u00b7 fresh ' + secs(performance.now()) + ' (open ' + secs(Date.now() - t0) + ') \u00b7 list ' + (!x ? 'not sent' : x.same ? 'same' : x.changes ? x.changes.length + ' changed' : 'full ' + (x.names || []).length));
+  if (!old && !IDX && !x && S.can && S.can.dash) M.toast('The list of designs could not be loaded.', true);
+  background(); return changed; }
+/** After opening, one read at a time, the other pages' data (26 Dec): pages then draw from memory without waiting. */
+function background() { var c = S.can || {}, q = [];
+  if (S.diffs_later) q.push(function () { return read('appDiffs').then(function (r) { S.diffs = r; AT.diffs = Date.now(); M.nav(); if (M.tab() === 'sy13.differences' && !M.paged()) DRAW.differences(); }, function (e) { M.toast('Differences could not be loaded: ' + e.message, true); }); });   // P-1: after the page opens
+  if (c.log) q.push(function () { return loadNotLogged(true).then(function () { M.nav(); }); });
+  if (c.propose) q.push(function () { return PROP !== null ? null : read('appToPropose').then(function (r) { PROP = r; M.nav(); }, function () { /* the page asks again */ }); });
+  if (c.control) q.push(function () { return read('appPeople').then(function (p) { PEOPLE = p; AT.people = Date.now(); }, function () { /* the page asks again */ }); });
+  if (c.diffs || c.control) q.push(function () { return read('appPhotoMissing').then(function (r) { S.pmiss = r; AT.pmiss = Date.now(); M.nav(); }, function () { /* the page asks again */ }); });
+  q.reduce(function (p, f) { return p.then(function () { return f(); }).then(null, function () { return null; }); }, Promise.resolve()); }
+function start(again) { var t0 = Date.now(), no = ++OPENNO; OPENING = true;
+  if (again) AT = {};
+  if (!S) { try { var kept = JSON.parse(localStorage.getItem(KEY) || 'null');
+    // A role taken away shows when the server answers (time not measured yet): the page then redraws from the server's roles and the copy is replaced.
+    if (kept && kept.can && kept.email === M.email()) { S = kept; S.check = kept.check || []; S.qc = kept.qc || { check: [], failed: [] }; S.diffs = []; S.rates = { waiting: [], erp: [], recent: [] }; S.notes = [];
+      CTRL = kept.ctrl || null; NLC = kept.nlc || null; if (kept.names) setIndex(kept.names, kept.stamp); CACHE = 'kept'; M.go(); FIRST = performance.now(); M.sync('Refreshing\u2026'); }
+    else CACHE = !kept ? 'none' : kept.email !== M.email() ? 'other person' : 'no roles'; } catch (e) { CACHE = 'unreadable'; } }
+  else CACHE = 'in memory';
+  // the opening call goes through call(), not read(): a Refresh while a slow opening is on its way sends a new one
+  return call('appOpen', { idx: { have: IDX ? STAMP : '', delta: true } }).then(function (s) { if (no !== OPENNO) return; OPENING = false; opened(s, t0); }, function (e) { if (no !== OPENNO) return; OPENING = false;
+    if (!/Unknown (request|call)/.test(e.message)) throw e;
+    // a server without appOpen yet: the calls as before 26 Dec
+    return call('appStart').then(function (s) { if (no !== OPENNO) return; opened(s, t0, true); return call('appIndex', { have: IDX ? STAMP : '' }).then(function (x) { if (applyIdx(x)) remember(); }, function (e2) { if (!IDX) M.toast('The list of designs could not be loaded: ' + e2.message, true); }); }); });
 }
 var ICON = { home: '<path d="M4 11l8-7 8 7"/><path d="M6 10v9h12v-9"/>', designs: '<path d="M8 4h8l1 3 3 2-2 3v8H6v-8L4 9l3-2z"/>', rates: '<path d="M7 5h10M7 9h10M10 9c4 0 4 6 0 6H7l7 5"/>', admin: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6"/><path d="M17 8h4M19 6v4"/>' };
 // One icon per page, for the bottom bar when it holds pages (5 or fewer, 3 Dec).
@@ -369,8 +423,8 @@ DRAW.photos = function () {
     $('view').innerHTML = head + (err ? '<p class="muted" style="margin:4px;color:#b42318">The list could not be read: ' + h(err) + '</p>' : rows === null ? '<p class="muted" style="margin:4px">Reading the list…</p>'
       : rows.length ? rows.map(function (r) { return '<div class="card"><b>' + h(r.no) + '</b><div class="muted">' + h(r.by) + ' · ' + h(String(r.at).slice(0, 16).replace('T', ' ')) + (r.photo ? '' : ' · no ImageKit copy') + '</div></div>'; }).join('')
       : '<p class="muted" style="margin:4px">Every app photo has its full-size copy in Drive ✓</p>'); };
-  draw(null);   // never a clean state before it has been read
-  call('appPhotoMissing').then(function (r) { S.pmiss = r; M.nav(); draw(r); }, function (e) { draw(null, e.message); });
+  draw(AT.pmiss ? S.pmiss : null);   // never a clean state before it has been read; 26 Dec: the copy read in the background draws at once
+  if (stale('pmiss', 60000)) read('appPhotoMissing').then(function (r) { S.pmiss = r; AT.pmiss = Date.now(); M.nav(); draw(r); }, function (e) { if (!AT.pmiss) draw(null, e.message); });
 };
 PAGEICON.photos = '<rect x="4" y="6" width="16" height="13" rx="2"/><circle cx="12" cy="12.5" r="3.5"/><path d="M9 6l1.5-2h3L15 6"/>';
 var def = { id: 'sy13', name: 'Product master', start: function (again) { if (again) { NL = null; NLERR = ''; PROP = null; } return start(again); }, tabs: tabs, menu: menu, forget: function () { try { localStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } } };
