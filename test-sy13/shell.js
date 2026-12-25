@@ -9,7 +9,13 @@
 //     says which tabs a person has.
 //   · A department is a module: one file under modules/ and one line in config.js. The frame is not touched to add one.
 (function () {
-  var CFG = window.MAITRI_CONFIG, MODS = [], TAB = '', LASTTAB = {}, PAGE = null, flying = 0, TOKEN = null, started = false, gisReady = false, toastTimer = 0, renewTimer = 0, lastPerf = '', showPerf = false, swReg = null, perfNote = '';
+  var EVER = false, CFG = window.MAITRI_CONFIG, MODS = [], TAB = '', LASTTAB = {}, PAGE = null, flying = 0, TOKEN = null, started = false, gisReady = false, toastTimer = 0, renewTimer = 0, lastPerf = '', showPerf = false, swReg = null, perfNote = '';
+  // 26 Dec (S-339, seamless opening 2): the modules load at once and may draw the phone's copy for the person who signed in
+  // last (their email only is kept, never the token) while Google signs in; calls wait for the sign-in. MARK: when each step
+  // happened, in ms from the page starting to load, for the owner's grey line.
+  var LASTKEY = 'maitri.last-email', LAST = '', WAIT = [], MARK = {}, PEEK = false, PEEKOK = false, GATE_AFTER = CFG.gateAfter || 12000;   // gateAfter: tests only
+  try { LAST = String(localStorage.getItem(LASTKEY) || ''); } catch (e) { LAST = ''; }
+  function mark_(k) { if (!MARK[k]) MARK[k] = Math.round(performance.now()); }
   var $ = function (id) { return document.getElementById(id); };
   function h(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
@@ -33,18 +39,22 @@
   function keep(jwt) { var c = claims(jwt); if (!c || !c.exp || !c.email) return false;
     if (c.hd !== CFG.domain) { gate('That is not a ' + CFG.domain + ' account. Use your ' + CFG.domain + ' account.', true); return false; }
     TOKEN = { jwt: jwt, exp: Number(c.exp), email: String(c.email).toLowerCase() };   // in memory only
+    if (LAST && LAST !== TOKEN.email && started) { forgetAll(); try { localStorage.setItem(LASTKEY, TOKEN.email); } catch (e) { /* private mode */ } location.reload(); return false; }   // another person: nothing of the last one stays on screen
+    try { localStorage.setItem(LASTKEY, TOKEN.email); } catch (e) { /* private mode */ } LAST = TOKEN.email; EVER = true; PEEKOK = false; mark_('signed_in');
+    var w = WAIT; WAIT = []; w.forEach(function (f) { f(); });
     clearTimeout(renewTimer); renewTimer = setTimeout(renew, Math.max((TOKEN.exp - 300) * 1000 - Date.now(), 5000)); return true; }
   function button() { if (!gisReady) return; $('gbtn').innerHTML = ''; google.accounts.id.renderButton($('gbtn'), { theme: 'filled_blue', size: 'large', shape: 'pill', text: 'signin_with', width: 260 }); google.accounts.id.prompt(); }
-  function gate(msg, bad) { $('gmsg').textContent = msg; $('gmsg').className = bad ? 'bad' : ''; $('gate').hidden = false; $('view').hidden = true; $('nav').hidden = true; $('tabs').hidden = true; $('back').hidden = true; $('refresh').hidden = true; $('who').hidden = true; button(); }
-  function ungate() { $('gate').hidden = true; $('view').hidden = false; $('nav').hidden = !!PAGE; $('tabs').hidden = !!PAGE; $('back').hidden = !PAGE; $('refresh').hidden = false; $('who').hidden = false; $('who').textContent = TOKEN.email.charAt(0).toUpperCase(); }
+  function gate(msg, bad) { PEEKOK = false;   /* S-339 review: once the sign-in screen is put up for any reason, nothing takes it down but a sign-in */ $('gmsg').textContent = msg; $('gmsg').className = bad ? 'bad' : ''; $('gate').hidden = false; $('view').hidden = true; $('nav').hidden = true; $('tabs').hidden = true; $('back').hidden = true; $('refresh').hidden = true; $('who').hidden = true; button(); }
+  function ungate() { $('gate').hidden = true; $('view').hidden = false; $('nav').hidden = !!PAGE; $('tabs').hidden = !!PAGE; $('back').hidden = !PAGE; $('refresh').hidden = false; $('who').hidden = false; $('who').textContent = (TOKEN ? TOKEN.email : LAST).charAt(0).toUpperCase(); }
   /** Five minutes before the token runs out: ask Google for a new one. It comes without a tap when the phone allows it; when
    *  it does not, the sign-in screen shows at the next call. */
   function renew() { if (gisReady) google.accounts.id.prompt(); }
-  function onCredential(r) { if (!r || !r.credential || !keep(r.credential)) return; ungate(); if (!started) boot(); else toast('Signed in ✓'); }
-  window.onGoogleLibraryLoad = function () {
+  function onCredential(r) { if (!r || !r.credential || !keep(r.credential)) return; var was = PEEK; PEEK = false; ungate(); if (!started) boot(); else if (!was) toast('Signed in ✓'); else perf(); }
+  window.onGoogleLibraryLoad = function () { mark_('google');
     google.accounts.id.initialize({ client_id: CFG.clientId, callback: onCredential, auto_select: true, cancel_on_tap_outside: false, use_fedcm_for_prompt: true, hd: CFG.domain });
     gisReady = true; if (!$('gate').hidden) button(); };
-  function signOut() { TOKEN = null; MODS.forEach(function (m) { try { if (m.forget) m.forget(); } catch (e) { console.error('Maitri app: module ' + m.id + ' could not forget: ' + String(e && e.message || e)); } }); if (gisReady) google.accounts.id.disableAutoSelect();
+  function forgetAll() { MODS.forEach(function (m) { try { if (m.forget) m.forget(); } catch (e) { console.error('Maitri app: module ' + m.id + ' could not forget: ' + String(e && e.message || e)); } }); }
+  function signOut() { TOKEN = null; forgetAll(); try { localStorage.removeItem(LASTKEY); } catch (e) { /* nothing kept */ } if (gisReady) google.accounts.id.disableAutoSelect();
     // P-1: the database layer wipes what the phone kept and signs out first (TEST page only; absent on the live app)
     var db = window.MAITRI_DB; (db ? db.forget() : Promise.resolve()).then(function () { location.reload(); }, function () { location.reload(); }); }
 
@@ -76,7 +86,10 @@
     if (!x.door) return line + ' (server ' + s(Number(x.ms)) + ')';
     return line + ' = before ' + s(x.door[0] - t0) + (x.load >= 100 ? ' (load ' + s(x.load) + ')' : '') + ' + door ' + s(x.door[1] - x.door[0]) + ' (server ' + s(Number(x.ms)) + ') + after ' + s(t1 - x.door[1]); }
   // ---- an engine: one address per department, every call with the token ----
+  /** S-339 r3: before the first sign-in, a module's call waits for it, whatever layer it goes through. */
+  function held(fn) { return function (name, arg) { if (TOKEN || EVER) return fn(name, arg); return new Promise(function (ok, bad) { WAIT.push(function () { fn(name, arg).then(ok, bad); }); }); }; }
   function api(endpoint) { return function (name, arg) { return new Promise(function (ok, bad) {
+    if (!TOKEN && !EVER) return void WAIT.push(function () { api(endpoint)(name, arg).then(ok, bad); });   // S-339: before the first sign-in the calls wait for Google (after it, as before)
     if (!fresh()) { TOKEN = null; gate('Your sign-in has run out. Sign in again.', false); return bad(new Error('Your sign-in has run out. Sign in again, then press the button again.')); }
     var t0 = Date.now(); flying++; mark();
     fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: TOKEN.jwt, name: name, arg: arg }), redirect: 'follow', credentials: 'omit', cache: 'no-store' })
@@ -96,7 +109,8 @@
   // Layout rule (Tanmay, 3 Dec 17:34): 5 pages or fewer → the bottom bar holds the PAGES and there is no strip; more → sections + strip.
   var FLAT_MAX = 5;
   function flat(t) { return t.length <= FLAT_MAX; }
-  function nav() { var t = tabs(), secs = sections(t), here = cur(t), hs = here ? here.section.id : '';
+  function nav() { if (!$('gate').hidden) { $('nav').hidden = true; $('tabs').hidden = true; return; }   /* S-339 r3: nothing of the pages over the sign-in screen */
+    var t = tabs(), secs = sections(t), here = cur(t), hs = here ? here.section.id : '';
     if (flat(t)) {
       $('nav').innerHTML = t.map(function (x) { var n = x.count ? x.count() : 0; return '<button data-tab="' + h(x.id) + '"' + (x.id === TAB ? ' class="on"' : '') + '><i><svg viewBox="0 0 24 24">' + x.icon + '</svg></i>' + h(x.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('');
       $('tabs').innerHTML = ''; $('nav').hidden = !!PAGE || t.length < 2; $('tabs').hidden = true;
@@ -107,7 +121,7 @@
     $('nav').hidden = !!PAGE || secs.length < 2; $('tabs').hidden = !!PAGE || !mine;
     all('#nav button').forEach(function (b) { b.onclick = function () { var s = secs.filter(function (q) { return q.id === b.getAttribute('data-sec'); })[0]; go(LASTTAB[s.id] && s.tabs.some(function (x) { return x.id === LASTTAB[s.id]; }) ? LASTTAB[s.id] : s.tabs[0].id); }; });
     all('#tabs button').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-tab')); }; }); }
-  function go(id) { var t = tabs(); if (!t.length) { $('nav').innerHTML = ''; $('tabs').innerHTML = ''; $('tabs').hidden = true; $('title').textContent = 'Maitri'; $('view').innerHTML = '<div class="card">Your account (' + h(TOKEN ? TOKEN.email : '') + ') has no access yet. Ask Tanmay to add you.</div>'; return; }
+  function go(id) { if (!TOKEN && PEEKOK && $('gate').hidden === false && !PEEK) { PEEK = true; ungate(); sync('Signing in\u2026'); } var t = tabs(); if (!t.length) { $('nav').innerHTML = ''; $('tabs').innerHTML = ''; $('tabs').hidden = true; $('title').textContent = 'Maitri'; $('view').innerHTML = '<div class="card">Your account (' + h(TOKEN ? TOKEN.email : '') + ') has no access yet. Ask Tanmay to add you.</div>'; return; }
     var x = t.filter(function (q) { return q.id === (id || TAB); })[0] || t[0]; TAB = x.id; LASTTAB[x.section.id] = x.id; PAGE = null; $('back').hidden = true; $('mark').hidden = false; $('title').textContent = flat(t) ? x.title : x.section.name; nav(); $('view').scrollTop = 0; x.draw(); perf(); }
   function page(title, html, mount) { PAGE = title; $('title').textContent = title; $('back').hidden = false; $('mark').hidden = true; $('nav').hidden = true; $('tabs').hidden = true; $('view').innerHTML = html; $('view').scrollTop = 0; if (mount) mount(); }
   function sheet() { var extra = []; MODS.forEach(function (m) { guard(m, 'menu', function () { var r = m.menu ? m.menu() || [] : []; if (!Array.isArray(r)) throw new Error('menu() did not give a list'); return r; }, []).forEach(function (x) { extra.push({ label: x.label, run: x.run, m: m }); }); });
@@ -125,16 +139,18 @@
 
   // ---- the modules: loaded from config.js, each with its own engine ----
   var M = window.MAITRI = { cfg: CFG, $: $, h: h, all: all, toast: toast, sync: sync, press: press, send: send, page: page, go: go, nav: nav, perf: perf,
-    foot: function () { return '<div id="perf"></div>'; }, flying: function () { return flying; }, paged: function () { return PAGE; }, tab: function () { return TAB; }, email: function () { return TOKEN ? TOKEN.email : ''; },
+    foot: function () { return '<div id="perf"></div>'; }, flying: function () { return flying; }, paged: function () { return PAGE; }, tab: function () { return TAB; }, email: function () { return TOKEN ? TOKEN.email : LAST; }, marks: function () { return MARK; },
     showPerf: function (on) { showPerf = !!on; },
     note: function (t) { perfNote = String(t || ''); perf(); },   // 26 Dec: a module's own line on how its opening went (the owner sees it)
     /** A module says what it is: { id, start(again) → Promise, tabs() → [{ id, name, title, icon, section: { id, name, icon }, count(), draw() }], forget(),
      *  menu() → [{ label, run() }]: lines for the account sheet }. */
-    register: function (def) { var c = def && typeof def === 'object' ? CFG.modules.filter(function (m) { return m.id === def.id; })[0] : null; if (!c) return; def.call = window.MAITRI_DB && c.db ? window.MAITRI_DB.wrap(api(c.endpoint), function () { return TOKEN ? TOKEN.jwt : ''; }) : api(c.endpoint); /* P-1: the database for this module, when the page loads it */ MODS.push(def);
+    register: function (def) { mark_('module'); var c = def && typeof def === 'object' ? CFG.modules.filter(function (m) { return m.id === def.id; })[0] : null; if (!c) return; def.call = held(window.MAITRI_DB && c.db ? window.MAITRI_DB.wrap(api(c.endpoint), function () { return TOKEN ? TOKEN.jwt : ''; }) : api(c.endpoint));   /* S-339 r3: every way a module calls out waits for the first sign-in */ /* P-1: the database for this module, when the page loads it */ MODS.push(def);
       var p = guard(def, 'start', function () { return def.start(false); }, null);
       Promise.resolve(p).then(redraw, function (e) { if (!$('gate').hidden) return; toast(String(e && e.message || e), true); redraw(); if (!tabs().length) $('view').innerHTML = '<div class="card">' + h(String(e && e.message || e)) + '</div>'; }); } };
   function boot() { started = true; CFG.modules.forEach(function (m) { var s = document.createElement('script'); s.src = m.src; s.onerror = function () { toast('A part of the app could not be loaded. Check the internet and open the app again.', true); }; document.head.appendChild(s); }); }
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(function (r) { swReg = r; }, function () { /* the app works without it; it only opens slower */ });
   gate('Signing in with your ' + CFG.domain + ' Google account…', false);   // Google answers by itself when it can; the button is there when it cannot
+  // S-339: modules load now, not after the sign-in; only for someone who signed in on this phone before (else as before)
+  if (LAST) { PEEKOK = true; boot(); setTimeout(function () { if (!TOKEN && PEEKOK) { PEEK = false; gate('Sign in to go on with your ' + CFG.domain + ' account.', false); } }, GATE_AFTER); }
 })();
