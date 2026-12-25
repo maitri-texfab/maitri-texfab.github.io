@@ -1,6 +1,6 @@
 'use strict';
 // The Maitri company app · module SY-13, the product master. Redesign 1 Dec 2026: three sections, one page per role —
-//   Home: Control centre (all staff, 3 Dec)   Designs: Log · QC · Confirm · Edit · Choices (QC added 3 Dec 2026)   Rates: Propose · Approve · To ERP · Rate card   Admin: People · Differences
+//   Home: Control centre (all staff, 3 Dec)   Designs: Log · QC · Confirm · Edit · Choices (QC added 3 Dec 2026)   Rates: Propose · Approve · To ERP · Rate card   Admin: People · Photos · Differences
 // (canvas TjQyTG3dBriNukoGx5yTy1). Which pages a person has is the engine's answer (appStart → can, from the People tab).
 // MIS · Product, 13 Oct 2026. The same screens and flow as the SY-13 web app v1.3.1; the frame (shell.js) gives the bottom
 // bar, the pages, the sign-in and the calls to the engine. Which of the five tabs a person has is the engine's answer
@@ -11,13 +11,46 @@
 (function () {
 var M = window.MAITRI, $ = M.$, h = M.h, all = M.all;
 function call(name, arg) {   // the frame gives this module its engine when it registers
-  var f = arg && arg.photo && arg.photo.file;   // S-335 r5: the full-size original travels with the save (into Drive); the 1,000 px copy goes to ImageKit
-  if (!(typeof Blob !== 'undefined' && f instanceof Blob)) return def.call(name, arg);
-  if (f.size > 20000000) return Promise.reject(new Error('The photo is larger than 20 MB. Choose a smaller one.'));
-  return new Promise(function (ok, bad) { var fr = new FileReader(); fr.onerror = function () { bad(new Error('The photo could not be read. Choose it again.')); };
-    fr.onload = function () { ok(String(fr.result).split(',')[1]); }; fr.readAsDataURL(f); }).then(function (b64) {
-    var a = Object.assign({}, arg, { photo: { type: arg.photo.type, b64: arg.photo.b64 }, original: { type: f.type || ({ heic: 'image/heic', heif: 'image/heif', png: 'image/png', webp: 'image/webp' })[String(f.name || '').split('.').pop().toLowerCase()] || 'image/jpeg', b64: b64 } });
-    return def.call(name, a); }); }
+  var f = arg && arg.photo && arg.photo.file;   // S-335 r9 (Tanmay 25 Dec): the save carries the 1,000 px copy (on ImageKit at once) and answers;
+  if (!(typeof Blob !== 'undefined' && f instanceof Blob)) return def.call(name, arg);   // the full-size original follows from this phone
+  var tooBig = f.size > 20000000;   // the design still saves (ruling 13:21); only this original is not kept, and Admin › Photos lists the design
+  var type = f.type || ({ heic: 'image/heic', heif: 'image/heif', png: 'image/png', webp: 'image/webp' })[String(f.name || '').split('.').pop().toLowerCase()] || 'image/jpeg';
+  var a = Object.assign({}, arg, { photo: { type: arg.photo.type, b64: arg.photo.b64 }, original: 'later' });
+  return def.call(name, a).then(function (r) {
+    if (r && r.photo_token && tooBig) later('Saved ✓ The full-size photo is over 20 MB, so only the smaller copy was kept. MIS sees it under Admin › Photos.', true);
+    else if (r && r.photo_token) queueOriginal({ key: r.photo_key, token: r.photo_token, type: type, blob: f, who: M.email(), at: Date.now(), tries: 0, next: 0 });
+    return r; }); }
+// ---- full-size originals waiting for Drive: kept on this phone (IndexedDB) until the server confirms, each on its own, sent only
+// while the person who saved it is signed in. A passing fault is tried again (1 min, doubling to 1 h); a fault that cannot pass
+// stops that photo (it stays on the phone, and Admin › Photos lists the design). Nothing of the image is kept anywhere else.
+var OQ = 'maitri-photo-originals', SENDING = false, READY = false, AGAIN = false;
+function later(text, warn) { setTimeout(function () { M.toast(text, warn); }, 2500); }   // after the page's own "saved ✓", which would replace it
+var DONE_RE = /newer photo|already in Drive|no longer in the master/i;
+var STOP_RE = /cannot add photos|may not do this|Only the person who saved|only for KT|larger than 20 MB|JPG, PNG or HEIC|Unknown request/i;
+function oqDb() { return new Promise(function (ok, bad) { var r = indexedDB.open(OQ, 1); r.onupgradeneeded = function () { r.result.createObjectStore('q', { keyPath: 'token' }); };
+  r.onsuccess = function () { ok(r.result); }; r.onerror = function () { bad(r.error); }; }); }
+function oqDo(mode, fn) { return oqDb().then(function (db) { return new Promise(function (ok, bad) { var t = db.transaction('q', mode), st = t.objectStore('q'), out = fn(st);
+  t.oncomplete = function () { ok(out && out.result); }; t.onerror = function () { bad(t.error); }; }); }); }
+function queueOriginal(item) {
+  oqDo('readwrite', function (st) { st.put(item); }).then(sendOriginals, function () { sendOne(item).then(null, function (e) { M.toast('The full-size photo could not be kept on this phone: ' + e.message, true); }); });
+  later('The full-size photo is uploading in the background.'); }
+function b64Of(blob) { return new Promise(function (ok, bad) { var fr = new FileReader(); fr.onerror = function () { bad(fr.error); }; fr.onload = function () { ok(String(fr.result).split(',')[1]); }; fr.readAsDataURL(blob); }); }
+function sendOne(it) { return b64Of(it.blob).then(function (b64) { return def.call('appPhotoOriginal', { key: it.key, token: it.token, original: { type: it.type, b64: b64 } }); }); }
+function sendOriginals() {
+  if (!READY || typeof indexedDB === 'undefined') return; if (SENDING) { AGAIN = true; return; } SENDING = true; AGAIN = false;
+  var me = M.email(), now = Date.now(), soonest = 0;
+  oqDo('readonly', function (st) { return st.getAll(); }).then(function (items) {
+    return Promise.all((items || []).filter(function (it) { return it.who === me && !it.stopped; }).map(function (it) {
+      if (it.next > now) { soonest = soonest ? Math.min(soonest, it.next) : it.next; return null; }
+      return sendOne(it).then(function () { return oqDo('readwrite', function (st) { st.delete(it.token); }); }, function (e) {
+        var m = String(e && e.message || e);
+        if (DONE_RE.test(m)) return oqDo('readwrite', function (st) { st.delete(it.token); });
+        it.tries += 1; it.last = m.slice(0, 160);
+        if (STOP_RE.test(m)) { it.stopped = true; M.toast('A full-size photo could not be sent: ' + m, true); }
+        else { it.next = Date.now() + Math.min(3600000, 60000 * Math.pow(2, Math.min(it.tries - 1, 6))); soonest = soonest ? Math.min(soonest, it.next) : it.next; }
+        return oqDo('readwrite', function (st) { st.put(it); }); }); })); })
+    .then(function () { SENDING = false; if (AGAIN) setTimeout(sendOriginals, 1000); else if (soonest) setTimeout(sendOriginals, Math.max(5000, soonest - Date.now())); }, function () { SENDING = false; if (AGAIN) setTimeout(sendOriginals, 1000); });
+}
 var S = null;            // what appStart gave: who I am, what I may do, the six lists, my lists of work
 var IDX = null;          // every design: [{ no, key, s }], for finding one on the phone
 var FAILED = [], DRAW = {};
@@ -95,7 +128,7 @@ function designForm(d) { var hold = { photo: null }, st = d.status === 'confirme
   $('view').innerHTML = '<div class="card"><div class="muted">' + st + '</div>' + photoBox(d) + (S.can.edit ? photoTile('ph', d.has_photo ? 'Tap to change the photo' : 'Tap to add a photo') + selects(d.attrs, 'edit') : '<p class="line">' + summary(d.attrs) + '</p>') + '</div>' +
     (S.can.edit ? '<div style="height:70px"></div><div class="dock"><button class="btn" id="save">Save the changes</button></div>' : '');
   fillPhotos(); if (!S.can.edit) return; wirePhoto('ph', hold);
-  $('save').onclick = function () { press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓' + '');
+  $('save').onclick = function () { press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓');
     if (S.check && !r.test && r.status === 'qc_ok') { S.check = S.check.filter(function (q) { return q.key !== r.key; }); r.mine = true; S.check.push(r); } if (M.paged() === d.no) designForm(r); }); }; }
 
 // ---- UI round (Tanmay 19 Dec): one card head, status pills, Undo instead of an instant save, search on every work list ----
@@ -296,7 +329,7 @@ var STAMP = '';   // the stamp of the design list the phone holds: the engine an
 function setIndex(names, stamp) { IDX = names.map(function (n) { return { no: n, key: keyOf(n), s: loose(n) }; }); STAMP = stamp || ''; }
 function start(again) {
   if (!S) { try { var kept = JSON.parse(localStorage.getItem(KEY) || 'null'); if (kept && kept.can && kept.email === M.email()) { S = kept; S.check = []; S.qc = { check: [], failed: [] }; S.diffs = []; S.rates = { waiting: [], erp: [], recent: [] }; S.notes = []; if (kept.names) setIndex(kept.names, kept.stamp); M.go(); M.sync('Refreshing\u2026'); } } catch (e) { /* nothing remembered */ } }
-  return call('appStart').then(function (s) { var had = IDX; S = s; M.showPerf(S.owner); M.sync(''); remember(); if ((S.notes || []).length) M.toast('For MIS: ' + S.notes.join(' \u00b7 ')); inboxNotes(S.inbox);
+  return call('appStart').then(function (s) { var had = IDX; S = s; M.showPerf(S.owner); M.sync(''); remember(); READY = true; setTimeout(sendOriginals, 2000);   /* S-335 r9: only once signed in */ if ((S.notes || []).length) M.toast('For MIS: ' + S.notes.join(' \u00b7 ')); inboxNotes(S.inbox);
     if (S.diffs_later) call('appDiffs').then(function (r) { S.diffs = r; M.nav(); if (M.tab() === 'sy13.differences' && !M.paged()) DRAW.differences(); }, function (e) { M.toast('Differences could not be loaded: ' + e.message, true); });   // P-1: from the engine, after the page opens
     call('appIndex', { have: IDX ? STAMP : '' }).then(function (x) { if (x.same) return; setIndex(x.names, x.stamp); remember(); if (!M.paged() && M.tab() === 'sy13.edit') { if ($('q') && $('q')._redraw && $('q').value) $('q')._redraw(); else DRAW.edit(); } },
       function (e) { if (!had) M.toast('The list of designs could not be loaded: ' + e.message, true); }); });
@@ -322,11 +355,24 @@ function tabs() { if (!S) return []; var c = S.can, t = [], add = function (sec,
   if (c.rate_erp) add('rates', 'erp', 'To ERP', 'Rates to ERP', function () { return S.rates ? S.rates.erp.length : 0; });
   if (c.see_rates) add('rates', 'ratecard', 'Rate card', 'Rate card');
   if (c.control) add('admin', 'people', 'People', 'People');
+  if (c.diffs || c.control) add('admin', 'photos', 'Photos', 'Photos not yet whole', function () { return (S.pmiss || []).length; });
   if (c.diffs) add('admin', 'differences', 'Differences', 'Differences', function () { return (S.diffs || []).filter(function (r) { return !r.waiting && (r.may.length || r.pick_design); }).length; });
   return t; }
 /** For the owner: roles read again from the engine now, not from what it remembers (after MIS has changed a role). */
 function menu() { return S && S.owner ? [{ label: 'Read my roles again now', run: function () { M.sync('Reading roles…'); call('appRefreshRoles').then(function (s) { S = s; M.sync(''); remember(); if (!M.paged()) M.go(); else M.nav(); M.toast('Roles read again ✓'); }, function (e) { M.sync(''); M.toast(e.message, true); }); } }] : []; }
 DRAW.propose = rpage(function () { RATE.propose(); }); DRAW.approve = rpage(function () { RATE.approve(); }); DRAW.erp = rpage(function () { RATE.erp(); }); DRAW.ratecard = rpage(function () { RATE.read(); });
+/** Admin › Photos (S-335 r9, Tanmay 25 Dec 13:41 "nothing lost quietly"): app photos whose full-size original has not reached
+ *  Drive 10 minutes after the save (or with no ImageKit copy), oldest first. The original is on the phone of the person named. */
+DRAW.photos = function () {
+  var head = '<p class="muted" style="margin:2px 4px 10px">Photos saved in the app whose full-size copy has not reached Drive yet (after 10 minutes; at most 300, oldest first). It waits on the phone of the person named and is sent when they next open the app.</p>';
+  var draw = function (rows, err) { if (M.tab() !== 'sy13.photos' || M.paged()) return;
+    $('view').innerHTML = head + (err ? '<p class="muted" style="margin:4px;color:#b42318">The list could not be read: ' + h(err) + '</p>' : rows === null ? '<p class="muted" style="margin:4px">Reading the list…</p>'
+      : rows.length ? rows.map(function (r) { return '<div class="card"><b>' + h(r.no) + '</b><div class="muted">' + h(r.by) + ' · ' + h(String(r.at).slice(0, 16).replace('T', ' ')) + (r.photo ? '' : ' · no ImageKit copy') + '</div></div>'; }).join('')
+      : '<p class="muted" style="margin:4px">Every app photo has its full-size copy in Drive ✓</p>'); };
+  draw(null);   // never a clean state before it has been read
+  call('appPhotoMissing').then(function (r) { S.pmiss = r; M.nav(); draw(r); }, function (e) { draw(null, e.message); });
+};
+PAGEICON.photos = '<rect x="4" y="6" width="16" height="13" rx="2"/><circle cx="12" cy="12.5" r="3.5"/><path d="M9 6l1.5-2h3L15 6"/>';
 var def = { id: 'sy13', name: 'Product master', start: function (again) { if (again) { NL = null; NLERR = ''; PROP = null; } return start(again); }, tabs: tabs, menu: menu, forget: function () { try { localStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } } };
 M.register(def);
 })();
