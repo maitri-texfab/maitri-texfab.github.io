@@ -363,7 +363,8 @@ function secs(ms) { return (ms / 1000).toFixed(1) + ' s'; }
 function opened(s, t0, old) { var x = s.idx; CTRL = s.ctrl || CTRL; NLC = s.nlc || NLC; if (s.ctrl) AT.ctrl = Date.now(); if (s.nlc) AT.nlc = Date.now();
   delete s.idx; delete s.ctrl; delete s.nlc; S = s; M.showPerf(S.owner); M.sync(CACHE === 'kept' ? 'Updated ' + new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : ''); if (CACHE === 'kept') setTimeout(function () { if (/^Updated /.test($('sync').textContent)) M.sync(''); }, 4000);   /* only its own line: a "Saving…" stays */ READY = true; setTimeout(sendOriginals, 2000);   /* S-335 r9: only once signed in */ if ((S.notes || []).length) M.toast('For MIS: ' + S.notes.join(' \u00b7 ')); inboxNotes(S.inbox);
   var changed = applyIdx(x); remember(); if (!FIRST) FIRST = performance.now();
-  if (M.note) M.note('cache ' + CACHE + ' \u00b7 first page ' + secs(FIRST) + ' \u00b7 fresh ' + secs(performance.now()) + ' (open ' + secs(Date.now() - t0) + ') \u00b7 list ' + (!x ? 'not sent' : x.same ? 'same' : x.changes ? x.changes.length + ' changed' : 'full ' + (x.names || []).length));
+  var mk = M.marks ? M.marks() : {}, at = function (k) { return mk[k] ? secs(mk[k]) : '\u2013'; };   // S-339: where the opening's time goes
+  if (M.note) M.note('cache ' + CACHE + ' \u00b7 first page ' + secs(FIRST) + ' \u00b7 fresh ' + secs(performance.now()) + ' (open ' + secs(Date.now() - t0) + ') \u00b7 list ' + (!x ? 'not sent' : x.same ? 'same' : x.changes ? x.changes.length + ' changed' : 'full ' + (x.names || []).length) + ' \u00b7 module ' + at('module') + ' \u00b7 google ' + at('google') + ' \u00b7 signed in ' + at('signed_in'));
   if (!old && !IDX && !x && S.can && S.can.dash) M.toast('The list of designs could not be loaded.', true);
   background(); return changed; }
 /** After opening, one read at a time, the other pages' data (26 Dec): pages then draw from memory without waiting. */
