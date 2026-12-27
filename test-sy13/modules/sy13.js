@@ -165,7 +165,7 @@ DRAW.edit = function () {
 function failedHtml() { return FAILED.map(function (f, i) { return '<div class="card late"><div class="code">' + h(f.arg.code) + ' was not saved</div><p class="muted">' + h(f.why) + '</p><div class="row"><button class="btn small" data-fix="' + i + '">Open it again</button><button class="btn small light" data-drop="' + i + '">Discard</button></div></div>'; }).join(''); }
 function wireFailed() { all('[data-fix]').forEach(function (b) { b.onclick = function () { var f = FAILED.splice(Number(b.getAttribute('data-fix')), 1)[0]; DRAW.log(f); }; });
   all('[data-drop]').forEach(function (b) { b.onclick = function () { FAILED.splice(Number(b.getAttribute('data-drop')), 1); M.go(); }; }); }
-function openDesign(x) { M.page(x.no, '<div class="skel" style="height:200px"></div><div class="skel"></div><div class="skel"></div>');
+function openDesign(x) { M.page(x.no, '<div class="skel" style="height:200px"></div><div class="skel"></div><div class="skel"></div>', null, function () { openDesign(x); });
   call('appDesign', x.key).then(function (d) { if (M.paged() === x.no) designForm(d); }, function (e) { M.toast(e.message, true); if (M.paged() === x.no) M.go(); }); }
 function designForm(d) { var hold = { photo: null }, st = d.status === 'confirmed' ? '<span class="tag green">Confirmed</span> by ' + h(d.confirmed_by) + ', ' + h(d.confirmed_at) : d.status === 'qc_ok' ? '<span class="tag amber">QC passed · to confirm</span> entered by ' + h(d.entered_by) : d.status === 'draft' ? '<span class="tag amber">Waiting for QC</span> entered by ' + h(d.entered_by) : d.status === 'qc_failed' ? '<span class="tag red">QC failed</span> · waiting for a decision' : d.status === 'qc_returned' ? '<span class="tag red">Returned to vendor</span>' : '<span class="tag">Not logged</span>';
   $('view').innerHTML = '<div class="card"><div class="muted">' + st + '</div>' + photoBox(d) + (S.can.edit ? photoTile('ph', d.has_photo ? 'Tap to change the photo' : 'Tap to add a photo') + selects(d.attrs, 'edit') : '<p class="line">' + summary(d.attrs) + '</p>') + '</div>' +
@@ -331,20 +331,24 @@ var STEPNAME = { not_logged: ['Not logged', 'Log design'], qc: ['Waiting for QC'
   propose: ['Rate to propose', 'Propose rates'], approve: ['Rate to approve', 'Approve rates'], erp: ['Rate to ERP', 'Rates in ERP'], differences: ['Differences', 'Admin'] };   // [step name, the role that acts on it]
 function named(s) { var w = STEPNAME[s.id]; return w ? Object.assign({}, s, { label: w[0], owner: w[1] }) : s; }
 /** Design review (27 Dec): the roles moved off Home into the account sheet (tap your initial → My roles). */
-function rolesPage() { M.page('My roles', whoLine()); }
+function rolesPage() { M.page('My roles', whoLine(), null, rolesPage); }
 function whoLine() { var r = Object.keys(ROLEWORD).filter(function (k) { return S.can[k]; }).map(function (k) { return '<span>' + ROLEWORD[k] + '</span>'; });
   return '<div class="who"><div class="muted" style="font-size:12px">Signed in as ' + h(S.email) + '</div><div class="rolechips">' + r.join('') + '</div></div>'; }
 function ctrlTap(s) { if (!s) return; if (s.open) return M.go('sy13.' + ({ not_logged: 'log', qc: 'qc', qc_failed: 'qc', confirm: 'confirm', propose: 'propose', approve: 'approve', erp: 'erp', differences: 'differences' })[s.id]);
-  if (!s.list || !LISTED[s.id]) return; M.page(s.label, '<div class="skel"></div><div class="skel"></div>');
+  if (!s.list || !LISTED[s.id]) return; M.page(s.label, '<div class="skel"></div><div class="skel"></div>', null, function () { ctrlTap(s); });
   call('appControlList', { step: s.id }).then(function (r) { if (M.paged() !== s.label) return;
-    $('view').innerHTML = '<p class="muted" style="margin:2px 4px 10px">Waiting at this step, oldest first. Read only.</p>' + (r.rows.length ? '<div class="card">' + r.rows.map(function (x) { return '<div class="hrow"><div style="flex:1"><div style="font-weight:600">' + h(x.item) + '</div>' + (x.note ? '<div class="muted" style="font-size:12px">' + h(x.note) + '</div>' : '') + '</div><div style="text-align:right" class="muted"><div style="font-size:12px">' + h(x.who) + '</div><div style="font-size:12px">' + h(x.since) + '</div></div></div>'; }).join('') + '</div>' : '<div class="card">Nothing waiting.</div>'); },
+    $('view').innerHTML = '<p class="muted" style="margin:2px 4px 10px">Waiting at this step, oldest first. Tap one to open it.</p>' + (r.rows.length ? '<div class="card">' + r.rows.map(function (x, i) { return '<div class="hrow tap" role="button" tabindex="0" data-row="' + i + '"><div style="flex:1"><div style="font-weight:600">' + h(x.item) + '</div>' + (x.note ? '<div class="muted" style="font-size:12px">' + h(x.note) + '</div>' : '') + '</div><div style="text-align:right" class="muted"><div style="font-size:12px">' + h(x.who) + '</div><div style="font-size:12px">' + h(x.since) + '</div></div><span class="chev">›</span></div>'; }).join('') + '</div>' : '<div class="card">Nothing waiting.</div>');
+    all('[data-row]').forEach(function (el) { var x = r.rows[Number(el.getAttribute('data-row'))];   // S-343 (Tanmay 11:38 "everything should be tappable"): a row opens its design
+      el.onclick = function () { if (s.id !== 'not_logged') return openDesign({ no: x.item, key: keyOf(x.item) });
+        if (S.can.log) return M.go('sy13.log'); M.toast('Not in the master yet. Someone with the Log design role logs it on the Log page.'); };
+      el.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.onclick(); } }; }); },
     function (e) { if (M.paged() === s.label) $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); }
 // 26 Dec (seamless opening): the counts come with the opening (appOpen) and are kept on the phone (counts only), so the page
 // draws at once; it is read again in the background when older than 30 s. The not-logged count likewise (60 s).
 var NLC = null;
-/** review r1: the steps whose read-only list the database can give an Admin (logic.control_list, read live 27 Dec); Not logged and
- *  Differences have none, so for someone without that page's role they are grey, not a card that only shows an error. */
-var LISTED = { qc: 1, qc_failed: 1, confirm: 1, propose: 1, approve: 1, erp: 1 };
+/** The steps whose list the database gives an Admin (logic.control_list; Not logged added by p1_017, S-343). Differences has none:
+ *  an Admin opens it through its own page (diffs), so only someone without the role sees it grey. */
+var LISTED = { not_logged: 1, qc: 1, qc_failed: 1, confirm: 1, propose: 1, approve: 1, erp: 1 };   // not_logged: p1_017 (S-343)
 function drawCtrl(c) { if (M.tab() !== 'sy13.control' || M.paged()) return; var by = {}; c.steps.forEach(function (s) { by[s.id] = Object.assign({}, s); });
   if (NLC && by.not_logged && by.not_logged.pending) { by.not_logged.n = NLC.n; by.not_logged.oldest = NLC.oldest; by.not_logged.pending = false; }
   Object.keys(by).forEach(function (k) { by[k] = named(by[k]); });
@@ -367,7 +371,7 @@ function personForm(p) { var isNew = !p, d = PEOPLE.defs, has = function (id) { 
   M.page(isNew ? 'Add a person' : (p.name || p.email), '<div class="card"><label style="margin-top:0">Company email</label><input type="email" id="pe" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="name@maitri.in" value="' + h(isNew ? '' : p.email) + '"' + (isNew ? '' : ' readonly') + '>' +
     '<label>Name</label><input type="text" id="pn" autocomplete="off" value="' + h(isNew ? '' : p.name) + '"><label>Roles</label><div class="rolepick">' +
     d.map(function (r) { return '<label class="rp"><input type="checkbox" data-role="' + h(r.id) + '"' + (has(r.id) ? ' checked' : '') + '><span>' + h(r.label) + '</span></label>'; }).join('') + '</div>' +
-    '<button class="btn go" id="psave">' + (isNew ? 'Add person' : 'Save changes') + '</button><p class="muted" style="font-size:12px">The change shows the next time they open the app. Untick every role to take their access away.</p></div>');
+    '<button class="btn go" id="psave">' + (isNew ? 'Add person' : 'Save changes') + '</button><p class="muted" style="font-size:12px">The change shows the next time they open the app. Untick every role to take their access away.</p></div>', null, function () { personForm(p); });
   $('psave').onclick = function () { var roles = all('[data-role]').filter(function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-role'); });
     press(this, 'appPeopleSave', { email: $('pe').value.trim(), name: $('pn').value.trim(), roles: roles }, function (r) { PEOPLE = r; AT.people = Date.now(); M.toast((isNew ? 'Added ' : 'Saved ') + $('pe').value.trim() + ' ✓'); M.go('sy13.people'); }); }; }
 function drawPeople(p) { if (M.tab() !== 'sy13.people' || M.paged()) return;
@@ -471,7 +475,7 @@ DRAW.propose = rpage(function () { RATE.propose(); }); DRAW.approve = rpage(func
 DRAW.photos = function () {
   var head = '<p class="muted" style="margin:2px 4px 10px">Photos saved in the app whose full-size copy has not reached Drive yet (after 10 minutes; at most 300, oldest first). It waits on the phone of the person named and is sent when they next open the app.</p>';
   var draw = function (rows, err) { if (M.tab() !== 'sy13.photos' || M.paged()) return;
-    $('view').innerHTML = head + (err ? '<p class="muted" style="margin:4px;color:#b42318">The list could not be read: ' + h(err) + '</p>' : rows === null ? '<p class="muted" style="margin:4px">Reading the list…</p>'
+    $('view').innerHTML = head + (err ? '<p class="muted errtext" style="margin:4px">The list could not be read: ' + h(err) + '</p>' : rows === null ? '<p class="muted" style="margin:4px">Reading the list…</p>'
       : rows.length ? rows.map(function (r) { return '<div class="card"><b>' + h(r.no) + '</b><div class="muted">' + h(r.by) + ' · ' + h(String(r.at).slice(0, 16).replace('T', ' ')) + (r.photo ? '' : ' · no ImageKit copy') + '</div></div>'; }).join('')
       : '<p class="muted" style="margin:4px">Every app photo has its full-size copy in Drive ✓</p>'); };
   draw(AT.pmiss ? S.pmiss : null);   // never a clean state before it has been read; 26 Dec: the copy read in the background draws at once

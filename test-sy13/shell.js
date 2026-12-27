@@ -136,14 +136,29 @@
     all('#nav button').forEach(function (b) { b.onclick = function () { var s = secs.filter(function (q) { return q.id === b.getAttribute('data-sec'); })[0]; go(LASTTAB[s.id] && s.tabs.some(function (x) { return x.id === LASTTAB[s.id]; }) ? LASTTAB[s.id] : s.tabs[0].id); }; });
     all('#tabs button').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-tab')); }; }); }
   function go(id) { if (!TOKEN && PEEKOK && $('gate').hidden === false && !PEEK) { PEEK = true; ungate(); sync('Signing in\u2026'); } var t = tabs(); if (!t.length) { $('nav').innerHTML = ''; $('tabs').innerHTML = ''; $('tabs').hidden = true; $('title').textContent = 'Maitri'; $('view').innerHTML = '<div class="card">Your account (' + h(who()) + ') has no access yet. Ask Tanmay to add you.</div>'; return; }
-    var x = t.filter(function (q) { return q.id === (id || TAB); })[0] || t[0]; TAB = x.id; LASTTAB[x.section.id] = x.id; PAGE = null; $('back').hidden = true; $('mark').hidden = false; $('title').textContent = flat(t) ? x.title : x.section.name; nav(); $('view').scrollTop = 0; x.draw(); perf(); }
-  function page(title, html, mount) { PAGE = title; $('title').textContent = title; $('back').hidden = false; $('mark').hidden = true; $('nav').hidden = true; $('tabs').hidden = true; $('view').innerHTML = html; $('view').scrollTop = 0; if (mount) mount(); }
+    var x = t.filter(function (q) { return q.id === (id || TAB); })[0] || t[0];
+    if (!QUIET) { if (PAGE && x.id === TAB) { var prev = STEPS[AT_ - 1]; if (AT_ > 0 && prev && !prev.p && prev.t === x.id) { SKIPPOP = true; AT_--; try { history.back(); } catch (e) { SKIPPOP = false; } } else remember_({ t: x.id }, true); } else if (PAGE || (id && x.id !== TAB)) remember_({ t: x.id }); }   // Back (27 Dec): a new tab is a step back returns from; a page the app closes back onto its own tab becomes that tab (no step twice)
+    if (!STEPS[0].t) STEPS[0].t = x.id;   // the first screen is where back ends
+    TAB = x.id; LASTTAB[x.section.id] = x.id; PAGE = null; $('back').hidden = true; $('mark').hidden = false; $('title').textContent = flat(t) ? x.title : x.section.name; nav(); $('view').scrollTop = 0; x.draw(); perf(); }
+  /** Back (Tanmay 27 Dec 11:38 "back should work properly"): the app keeps its own steps in the browser's history, so the phone's back
+   *  gesture and the Back button retrace them (a page returns to the page or tab it was opened from) instead of leaving the app. A page
+   *  can be drawn again from its step when its module gives `again`; otherwise back returns to its tab. At the first screen, back
+   *  leaves the app as before. */
+  var STEPS = [{ t: '' }], AT_ = 0, QUIET = false, SKIPPOP = false, SID = String(Date.now()) + Math.random().toString(36).slice(2);   // SID: this opening's steps; steps left from before a reload are passed over   // SKIPPOP: the app itself stepped back and has drawn the screen already
+  function remember_(rec, replace) { try { if (replace) { STEPS[AT_] = rec; history.replaceState({ maitri: 1, s: SID, i: AT_ }, ''); } else { STEPS.length = AT_ + 1; STEPS.push(rec); AT_ = STEPS.length - 1; history.pushState({ maitri: 1, s: SID, i: AT_ }, ''); } } catch (e) { /* no history here: Back still goes to the tab */ } }
+  try { history.replaceState({ maitri: 1, s: SID, i: 0 }, ''); } catch (e) { /* as above */ }
+  window.addEventListener('popstate', function (e) { var st = e.state; if (SKIPPOP) { SKIPPOP = false; return; } if (!st || !st.maitri) return; if (st.s !== SID) { try { history.back(); } catch (x) { /* stay */ } return; }   // review r5: a step from before a reload: keep going back, so back leaves the app as before
+    AT_ = st.i; var rec = STEPS[st.i] || { t: TAB };
+    $('sheet').hidden = true; QUIET = true;
+    try { if (rec.p && rec.again) { if (rec.t && rec.t !== TAB) { TAB = rec.t; } rec.again(); } else go(rec.t || undefined); } finally { QUIET = false; } });
+  function page(title, html, mount, again) { if (!QUIET) remember_({ t: TAB, p: true, again: typeof again === 'function' ? again : null });
+    PAGE = title; $('title').textContent = title; $('back').hidden = false; $('mark').hidden = true; $('nav').hidden = true; $('tabs').hidden = true; $('view').innerHTML = html; $('view').scrollTop = 0; if (mount) mount(); }
   function sheet() { var extra = []; MODS.forEach(function (m) { guard(m, 'menu', function () { var r = m.menu ? m.menu() || [] : []; if (!Array.isArray(r)) throw new Error('menu() did not give a list'); return r; }, []).forEach(function (x) { extra.push({ label: x.label, run: x.run, m: m }); }); });
     $('sheet').innerHTML = '<div><h2>' + h(who()) + '</h2><p class="muted">Maitri app · ' + h(CFG.version) + '</p>' + extra.map(function (x, i) { return '<button class="btn light" data-x="' + i + '">' + h(x.label) + '</button>'; }).join('') + '<button class="btn light" id="s_upd">Check for a new version</button><button class="btn light" id="s_out">Sign out</button><button class="btn" id="s_close">Close</button></div>'; $('sheet').hidden = false;
     all('#sheet [data-x]').forEach(function (b) { b.onclick = function () { $('sheet').hidden = true; var x = extra[Number(b.getAttribute('data-x'))]; guard(x.m, 'menu', function () { x.run(); }); if (BROKEN[x.m.id]) redraw(); }; });
     $('s_close').onclick = function () { $('sheet').hidden = true; }; $('s_out').onclick = signOut;
     $('s_upd').onclick = function () { var b = this; b.disabled = true; b.textContent = 'Checking…'; (swReg ? swReg.update() : Promise.resolve()).then(function () { location.reload(); }, function () { location.reload(); }); }; }
-  $('back').onclick = function () { go(); };
+  $('back').onclick = function () { if (AT_ > 0) { try { history.back(); return; } catch (e) { /* below */ } } go(); };
   $('who').onclick = sheet;
   $('sheet').onclick = function (e) { if (e.target === this) this.hidden = true; };
   $('toast').onclick = function () { this.hidden = true; };
