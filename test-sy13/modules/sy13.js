@@ -14,7 +14,7 @@ function call(name, arg) {   // the frame gives this module its engine when it r
   var f = arg && arg.photo && arg.photo.file;   // S-335 r9 (Tanmay 25 Dec): the save carries the 1,000 px copy (on ImageKit at once) and answers;
   if (!(typeof Blob !== 'undefined' && f instanceof Blob)) return def.call(name, arg);   // the full-size original follows from this phone
   var tooBig = f.size > 20000000;   // the design still saves (ruling 13:21); only this original is not kept, and Admin › Photos lists the design
-  var type = f.type || ({ heic: 'image/heic', heif: 'image/heif', png: 'image/png', webp: 'image/webp' })[String(f.name || '').split('.').pop().toLowerCase()] || 'image/jpeg';
+  var type = f.type || ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif', avif: 'image/avif', gif: 'image/gif' })[String(f.name || '').split('.').pop().toLowerCase()] || 'image/jpeg';   // = typeOf (kept here so this wrapper stands alone)
   var a = Object.assign({}, arg, { photo: { type: arg.photo.type, b64: arg.photo.b64 }, original: 'later' });
   return def.call(name, a).then(function (r) {
     if (r && r.photo_token && tooBig) later('Saved ✓ The full-size photo is over 20 MB, so only the smaller copy was kept. MIS sees it under Admin › Photos.', true);
@@ -26,7 +26,7 @@ function call(name, arg) {   // the frame gives this module its engine when it r
 var OQ = 'maitri-photo-originals', SENDING = false, READY = false, AGAIN = false;
 function later(text, warn) { setTimeout(function () { M.toast(text, warn); }, 2500); }   // after the page's own "saved ✓", which would replace it
 var DONE_RE = /newer photo|already in Drive|no longer in the master/i;
-var STOP_RE = /cannot add photos|may not do this|Only the person who saved|only for KT|larger than 20 MB|JPG, PNG or HEIC|Unknown request/i;
+var STOP_RE = /cannot add photos|may not do this|Only the person who saved|only for KT|larger than 20 MB|JPG, PNG|Unknown request/i;
 function oqDb() { return new Promise(function (ok, bad) { var r = indexedDB.open(OQ, 1); r.onupgradeneeded = function () { r.result.createObjectStore('q', { keyPath: 'token' }); };
   r.onsuccess = function () { ok(r.result); }; r.onerror = function () { bad(r.error); }; }); }
 function oqDo(mode, fn) { return oqDb().then(function (db) { return new Promise(function (ok, bad) { var t = db.transaction('q', mode), st = t.objectStore('q'), out = fn(st);
@@ -76,17 +76,25 @@ function summary(attrs) { var v = S.attributes.map(function (a) { return attrs[a
 function photoBox(d) { if (d.photo) return '<img class="photo" src="' + h(d.photo) + '" alt="photo" loading="lazy">'; if (d.has_photo) return '<div class="nophoto" data-photo="' + h(d.key) + '">Loading the photo…</div>'; return '<div class="nophoto">No photo yet</div>'; }
 function fillPhotos() { all('[data-photo]').forEach(function (el) { var key = el.getAttribute('data-photo'); el.removeAttribute('data-photo');
   call('appPhoto', key).then(function (src) { if (src) el.outerHTML = '<img class="photo" src="' + src + '" alt="photo">'; else el.textContent = 'The photo shows here after the next hourly check'; }, function () { el.textContent = 'The photo could not be loaded'; }); }); }
-/** A photo taken or chosen on the phone, made no larger than 1,000 px (the size the engine keeps for showing) and sent as a JPG. */
+/** S-341 (27 Dec, Tanmay "any image format"): a picture's type, from the browser or (HEIC on most computers) from its name. */
+var PHOTO_KINDS = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif', avif: 'image/avif', gif: 'image/gif' };
+var RAW_OK = ['image/heic', 'image/heif', 'image/avif', 'image/gif', 'image/png', 'image/webp'];   // the server has ImageKit make the reduced copy (asked as JPG) from these
+function typeOf(f) { return f.type || PHOTO_KINDS[String(f.name || '').split('.').pop().toLowerCase()] || 'image/jpeg'; }
+/** A photo taken or chosen on the phone, made no larger than 1,000 px (the size the engine keeps for showing) and sent as a JPG.
+ *  S-341: a picture this browser cannot draw (HEIC on a computer, for example) is sent as it is, up to 20 MB, and the server
+ *  has ImageKit make the reduced copy (asked as JPG); anything ImageKit cannot read either is refused here with the formats that work. */
 function readPhoto(file) { return new Promise(function (ok, bad) { var fr = new FileReader();
   fr.onerror = function () { bad(new Error('The photo could not be read. Choose it again.')); };
-  fr.onload = function () { var img = new Image(); img.onerror = function () { bad(new Error('This file is not a picture this phone can read. Use a JPG or PNG photo.')); };
+  fr.onload = function () { var img = new Image(); img.onerror = function () { var t = typeOf(file);
+      if (RAW_OK.indexOf(t) >= 0 && file.size <= 20000000) return ok({ type: t, b64: String(fr.result).split(',')[1], preview: null, raw: true });
+      bad(new Error(file.size > 20000000 ? 'The photo is larger than 20 MB. Choose a smaller one.' : 'This kind of file cannot be used. Use a JPG, PNG, HEIC, WebP, AVIF or GIF photo.')); };
     img.onload = function () { var k = Math.min(1, 1000 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); var data = c.toDataURL('image/jpeg', 0.85); ok({ type: 'image/jpeg', b64: data.split(',')[1], preview: data }); };
     img.src = fr.result; };
   fr.readAsDataURL(file); }); }
 function photoTile(id, text) { return '<label class="tile" id="' + id + '_tile"><input type="file" accept="image/*" id="' + id + '"><span id="' + id + '_text">' + text + '</span><small>Camera, gallery or a file</small></label><div id="' + id + '_prev"></div>'; }
 function wirePhoto(id, hold) { $(id).onchange = function () { var f = this.files && this.files[0]; if (!f) return; $(id + '_text').textContent = 'Reading the photo…';
-  readPhoto(f).then(function (p) { hold.photo = { type: p.type, b64: p.b64, file: f }; hold.preview = p.preview; $(id + '_prev').innerHTML = '<img class="photo" src="' + p.preview + '" alt="the photo chosen">'; $(id + '_text').textContent = 'Photo chosen ✓ Tap to change it'; },
+  readPhoto(f).then(function (p) { hold.photo = { type: p.type, b64: p.b64, file: f }; hold.preview = p.preview; $(id + '_prev').innerHTML = p.preview ? '<img class="photo" src="' + p.preview + '" alt="the photo chosen">' : '<div class="nophoto">' + h(String(f.name || 'Photo')) + ' \u00b7 this browser cannot show it; the server makes the copy when you save</div>'; $(id + '_text').textContent = 'Photo chosen ✓ Tap to change it'; },
     function (e) { $(id + '_text').textContent = 'Tap to add a photo'; M.toast(e.message, true); }); }; }
 /** Finding a design: on the phone, in the list of names, as you type. `pick({ no, key })`. */
 function find(q, limit) { var want = loose(q), a = [], b = [], k = keyOf(q); if (/^TEST-[A-Z0-9().-]+$/.test(k)) return [{ no: k, key: k, test: true }]; if (!IDX || want.length < 2) return [];
