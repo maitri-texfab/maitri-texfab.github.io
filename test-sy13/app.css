@@ -8,7 +8,7 @@
 [hidden] { display: none !important; }
 html, body { height: 100%; }
 body { margin: 0; font: 16px/1.45 Poppins, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: var(--ink); background: #E5E5EA; overscroll-behavior: none; }
-#app { position: relative; display: flex; flex-direction: column; height: 100%; max-width: 520px; margin: 0 auto; background: var(--bg); overflow: hidden; }
+#app { position: relative; display: flex; flex-direction: column; height: 100%; height: 100dvh; max-width: 520px; margin: 0 auto; background: var(--bg); overflow: hidden; }
 #bar { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-height: 60px; padding: 6px 6px 6px 12px; background: var(--bar); color: var(--bartext); }
 #mark { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 9px; background: var(--purple); display: flex; align-items: center; justify-content: center; }
 #mark svg { width: 18px; height: 18px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
@@ -51,7 +51,7 @@ input:focus, select:focus { outline: 2px solid var(--purple); outline-offset: 0;
 .btn[disabled] { background: #AEAEB2; }
 .btn.light { background: #fff; color: var(--purple); border: 1px solid var(--purple); }
 .btn.small { width: auto; min-height: 44px; margin: 0; padding: 0 14px; font-size: 15px; }
-.btn.wa { background: #1faa53; text-decoration: none; }
+.btn.wa { background: #075E54; text-decoration: none; }   /* UI review 6: WhatsApp's dark green, white text passes */
 .spin { width: 18px; height: 18px; border: 2.5px solid rgba(255,255,255,.45); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
 .btn.light .spin { border-color: rgba(10,102,216,.25); border-top-color: var(--purple); }
 .dock { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: rgba(242,242,247,.96); border-top: 1px solid var(--line); }
@@ -72,7 +72,8 @@ input:focus, select:focus { outline: 2px solid var(--purple); outline-offset: 0;
 .tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 130px; margin-top: 6px; border: 2px dashed #C7C7CC; border-radius: 12px; background: #FAFAFC; color: var(--purple); font-weight: 500; text-align: center; }
 .tile:active { background: #EEF0F5; }
 .tile small { font-weight: 400; color: var(--soft); font-size: 13px; }
-.tile input { display: none; }
+.tile { position: relative; }
+.tile input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0 0 0 0); }   /* UI review 2: hidden from sight, not from the keyboard */
 .nophoto { padding: 26px 10px; margin-top: 10px; text-align: center; background: #F2F2F7; border-radius: 12px; color: var(--soft); font-size: 14px; }
 .chips span { display: inline-flex; align-items: center; gap: 4px; margin: 0 6px 8px 0; padding: 0 4px 0 12px; height: 36px; background: var(--chip); border-radius: 18px; font-size: 14px; }
 .chips span.pending { opacity: .5; }
@@ -156,9 +157,12 @@ button:focus-visible, a:focus-visible, .tap:focus-visible, label.tile:focus-with
   #busy.on::before { animation: none; width: 100%; opacity: .6; }
   .spin { animation-duration: 2.4s; }
   .btn:active { transform: none; }
+  .skel { animation: none; }   /* UI review 7 */
 }
 
 .errtext { color: #b42318; }
+.sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }   /* read aloud, not shown */
+.big, .badge, .age, .rates input, table, .hrow { font-variant-numeric: tabular-nums; }   /* UI review 9: numbers keep their width */
 
 /* Dark mode (Tanmay 27 Dec 11:38), palette C: the app follows the phone's appearance setting. Red as a BACKGROUND stays #C62828 with
    white text (5.6:1); red as TEXT turns #FF6961 (6.0:1 on cards). Every pair is checked in design.test.js. */

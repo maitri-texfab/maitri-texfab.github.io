@@ -29,8 +29,8 @@
   function all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
 
   // ---- small things every screen uses ----
-  function mark() { $('busy').className = flying > 0 ? 'on' : ''; }
-  function toast(msg, bad) { var t = $('toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, bad ? 9000 : 3500); }
+  function mark() { $('busy').className = flying > 0 ? 'on' : ''; $('view').setAttribute('aria-busy', flying > 0 ? 'true' : 'false'); }   // UI review 7: screen readers hear it is loading
+  function toast(msg, bad) { var t = $('toast'); t.setAttribute('aria-live', bad ? 'assertive' : 'polite'); t.textContent = msg;   /* UI review 4 */ t.className = bad ? 'bad' : ''; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, bad ? 9000 : 3500); }
   function sync(text) { $('sync').textContent = text || ''; }
   function perf() { var p = $('perf'); if (p && showPerf) p.textContent = CFG.version + ' · last answer: ' + lastPerf + (window.MAITRI_DB && window.MAITRI_DB.last ? ' · ' + window.MAITRI_DB.last : '') + (perfNote ? ' · ' + perfNote : ''); }
   /** A button that sends something: it turns into "Saving…" at once, and comes back if the engine says no. */
@@ -118,6 +118,8 @@
   function sections(t) { var out = [], seen = {}; t.forEach(function (x) { var s = seen[x.section.id]; if (!s) { s = seen[x.section.id] = { id: x.section.id, name: x.section.name, icon: x.section.icon, tabs: [] }; out.push(s); } s.tabs.push(x); }); return out; }
   /** Design review (27 Dec): the page strip fades at its right edge while more pages are hidden there. */
   function edge() { var t = $('tabs'); if (!t) return; var f = function () { t.className = t.scrollLeft + t.clientWidth < t.scrollWidth - 2 ? 'more' : ''; }; t.onscroll = f; f(); }
+  /** UI review 5: a count reads as "6 waiting", not as part of the name ("Designs6"). */
+  function badge(n) { return n ? '<span class="badge" aria-hidden="true">' + n + '</span><span class="sr">, ' + n + ' waiting</span>' : ''; }
   function cur(t) { return t.filter(function (q) { return q.id === TAB; })[0]; }
   // Layout rule (Tanmay, 3 Dec 17:34): 5 pages or fewer → the bottom bar holds the PAGES and there is no strip; more → sections + strip.
   var FLAT_MAX = 5;
@@ -125,12 +127,12 @@
   function nav() { if (!$('gate').hidden) { $('nav').hidden = true; $('tabs').hidden = true; return; }   /* S-339 r3: nothing of the pages over the sign-in screen */
     var t = tabs(), secs = sections(t), here = cur(t), hs = here ? here.section.id : '';
     if (flat(t)) {
-      $('nav').innerHTML = t.map(function (x) { var n = x.count ? x.count() : 0; return '<button data-tab="' + h(x.id) + '"' + (x.id === TAB ? ' class="on"' : '') + '><i><svg viewBox="0 0 24 24">' + x.icon + '</svg></i>' + h(x.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('');
+      $('nav').innerHTML = t.map(function (x) { var n = x.count ? x.count() : 0; return '<button data-tab="' + h(x.id) + '"' + (x.id === TAB ? ' class="on" aria-current="page"' : '') + '><i aria-hidden="true"><svg viewBox="0 0 24 24">' + x.icon + '</svg></i>' + h(x.name) + badge(n) + '</button>'; }).join('');
       $('tabs').innerHTML = ''; $('nav').hidden = !!PAGE || t.length < 2; $('tabs').hidden = true;
       all('#nav button').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-tab')); }; }); return; }
-    $('nav').innerHTML = secs.map(function (s) { var n = 0; s.tabs.forEach(function (x) { n += x.count ? x.count() : 0; }); return '<button data-sec="' + h(s.id) + '"' + (s.id === hs ? ' class="on"' : '') + '><i><svg viewBox="0 0 24 24">' + s.icon + '</svg></i>' + h(s.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('');
+    $('nav').innerHTML = secs.map(function (s) { var n = 0; s.tabs.forEach(function (x) { n += x.count ? x.count() : 0; }); return '<button data-sec="' + h(s.id) + '"' + (s.id === hs ? ' class="on" aria-current="page"' : '') + '><i aria-hidden="true"><svg viewBox="0 0 24 24">' + s.icon + '</svg></i>' + h(s.name) + badge(n) + '</button>'; }).join('');
     var mine = secs.filter(function (s) { return s.id === hs; })[0];
-    $('tabs').innerHTML = mine ? mine.tabs.map(function (x) { var n = x.count ? x.count() : 0; return '<button data-tab="' + h(x.id) + '"' + (x.id === TAB ? ' class="on"' : '') + '>' + h(x.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('') : '';
+    $('tabs').innerHTML = mine ? mine.tabs.map(function (x) { var n = x.count ? x.count() : 0; return '<button data-tab="' + h(x.id) + '"' + (x.id === TAB ? ' class="on" aria-current="page"' : '') + '>' + h(x.name) + badge(n) + '</button>'; }).join('') : '';
     $('nav').hidden = !!PAGE || secs.length < 2; $('tabs').hidden = !!PAGE || !mine;
     edge();
     all('#nav button').forEach(function (b) { b.onclick = function () { var s = secs.filter(function (q) { return q.id === b.getAttribute('data-sec'); })[0]; go(LASTTAB[s.id] && s.tabs.some(function (x) { return x.id === LASTTAB[s.id]; }) ? LASTTAB[s.id] : s.tabs[0].id); }; });
@@ -149,20 +151,32 @@
   try { history.replaceState({ maitri: 1, s: SID, i: 0 }, ''); } catch (e) { /* as above */ }
   window.addEventListener('popstate', function (e) { var st = e.state; if (SKIPPOP) { SKIPPOP = false; return; } if (!st || !st.maitri) return; if (st.s !== SID) { try { history.back(); } catch (x) { /* stay */ } return; }   // review r5: a step from before a reload: keep going back, so back leaves the app as before
     AT_ = st.i; var rec = STEPS[st.i] || { t: TAB };
-    $('sheet').hidden = true; QUIET = true;
+    closeSheet(); QUIET = true;
     try { if (rec.p && rec.again) { if (rec.t && rec.t !== TAB) { TAB = rec.t; } rec.again(); } else go(rec.t || undefined); } finally { QUIET = false; } });
   function page(title, html, mount, again) { if (!QUIET) remember_({ t: TAB, p: true, again: typeof again === 'function' ? again : null });
     PAGE = title; $('title').textContent = title; $('back').hidden = false; $('mark').hidden = true; $('nav').hidden = true; $('tabs').hidden = true; $('view').innerHTML = html; $('view').scrollTop = 0; if (mount) mount(); }
-  function sheet() { var extra = []; MODS.forEach(function (m) { guard(m, 'menu', function () { var r = m.menu ? m.menu() || [] : []; if (!Array.isArray(r)) throw new Error('menu() did not give a list'); return r; }, []).forEach(function (x) { extra.push({ label: x.label, run: x.run, m: m }); }); });
+  /** UI review 3: the account sheet is a dialog: focus moves into it, Tab stays inside, Escape closes it, focus returns to "T". */
+  var SHEETFROM = null;
+  function closeSheet() { if ($('sheet').hidden) return; $('sheet').hidden = true; var f = SHEETFROM; SHEETFROM = null; if (f && f.focus) try { f.focus(); } catch (e) { /* gone */ } }
+  $('sheet').addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); closeSheet(); return; }
+    if (e.key !== 'Tab') return; var b = all('#sheet button'); if (!b.length) return; var first = b[0], last = b[b.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } });
+  function sheet() { SHEETFROM = document.activeElement; var extra = []; MODS.forEach(function (m) { guard(m, 'menu', function () { var r = m.menu ? m.menu() || [] : []; if (!Array.isArray(r)) throw new Error('menu() did not give a list'); return r; }, []).forEach(function (x) { extra.push({ label: x.label, run: x.run, m: m }); }); });
     $('sheet').innerHTML = '<div><h2>' + h(who()) + '</h2><p class="muted">Maitri app · ' + h(CFG.version) + '</p>' + extra.map(function (x, i) { return '<button class="btn light" data-x="' + i + '">' + h(x.label) + '</button>'; }).join('') + '<button class="btn light" id="s_upd">Check for a new version</button><button class="btn light" id="s_out">Sign out</button><button class="btn" id="s_close">Close</button></div>'; $('sheet').hidden = false;
-    all('#sheet [data-x]').forEach(function (b) { b.onclick = function () { $('sheet').hidden = true; var x = extra[Number(b.getAttribute('data-x'))]; guard(x.m, 'menu', function () { x.run(); }); if (BROKEN[x.m.id]) redraw(); }; });
-    $('s_close').onclick = function () { $('sheet').hidden = true; }; $('s_out').onclick = signOut;
+    all('#sheet [data-x]').forEach(function (b) { b.onclick = function () { closeSheet(); var x = extra[Number(b.getAttribute('data-x'))]; guard(x.m, 'menu', function () { x.run(); }); if (BROKEN[x.m.id]) redraw(); }; });
+    $('s_close').onclick = closeSheet; var fb = $('sheet').querySelector('button'); if (fb) fb.focus(); $('s_out').onclick = signOut;
     $('s_upd').onclick = function () { var b = this; b.disabled = true; b.textContent = 'Checking…'; (swReg ? swReg.update() : Promise.resolve()).then(function () { location.reload(); }, function () { location.reload(); }); }; }
   $('back').onclick = function () { if (AT_ > 0) { try { history.back(); return; } catch (e) { /* below */ } } go(); };
   $('who').onclick = sheet;
-  $('sheet').onclick = function (e) { if (e.target === this) this.hidden = true; };
+  $('sheet').onclick = function (e) { if (e.target === this) closeSheet(); };
   $('toast').onclick = function () { this.hidden = true; };
   window.addEventListener('resize', edge);
+  /** UI review 1: a label is linked to the field that follows it (for=id), on every page any module draws, so screen readers name the
+   *  field and tapping the label moves into it. Labels that already have for, or wrap their field, are left alone. */
+  var LABN = 0;
+  function linkLabels(root) { all('label:not([for])', root).forEach(function (l) { if (l.querySelector('input, select, textarea')) return; var f = l.nextElementSibling;
+    if (!f || !/^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName)) return; if (!f.id) f.id = 'lab' + (++LABN);   /* review r7: a prefix no module uses */ l.setAttribute('for', f.id); }); }
+  if (typeof MutationObserver !== 'undefined') new MutationObserver(function () { linkLabels($('view')); }).observe($('view'), { childList: true, subtree: true });
   $('refresh').onclick = function () { if (PAGE) return toast('Go back first, then refresh.'); sync('Refreshing…');
     Promise.all(MODS.map(function (m) { var p = guard(m, 'start', function () { return m.start(true); }, null); return Promise.resolve(p).then(function () { return null; }, function (e) { return e; }); }))
       .then(function (errs) { sync(''); var e = errs.filter(function (x) { return x; })[0]; if (e && $('gate').hidden) toast('Could not refresh: ' + String(e && e.message || e), true); redraw(); }); };

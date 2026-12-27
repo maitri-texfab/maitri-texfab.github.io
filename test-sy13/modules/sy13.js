@@ -375,7 +375,7 @@ function personForm(p) { var isNew = !p, d = PEOPLE.defs, has = function (id) { 
   $('psave').onclick = function () { var roles = all('[data-role]').filter(function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-role'); });
     press(this, 'appPeopleSave', { email: $('pe').value.trim(), name: $('pn').value.trim(), roles: roles }, function (r) { PEOPLE = r; AT.people = Date.now(); M.toast((isNew ? 'Added ' : 'Saved ') + $('pe').value.trim() + ' ✓'); M.go('sy13.people'); }); }; }
 function drawPeople(p) { if (M.tab() !== 'sy13.people' || M.paged()) return;
-    $('view').innerHTML = '<button class="btn go" id="padd" style="margin-bottom:12px">+ Add a person</button>' +
+    $('view').innerHTML = '<button class="btn" id="padd" style="margin-bottom:12px">+ Add a person</button>' +
       (p.people.length ? p.people.map(function (x, i) { return '<div class="card tap" data-p="' + i + '"><div style="display:flex;align-items:center"><div style="flex:1"><div style="font-weight:600">' + h(x.name || x.email) + '</div><div class="muted" style="font-size:12px;margin-bottom:6px">' + h(x.email) + '</div></div><span class="chev">›</span></div><div class="rolechips">' + (x.roles.length ? x.roles.map(function (r) { return '<span>' + h(r) + '</span>'; }).join('') : '<em class="muted">no roles</em>') + '</div></div>'; }).join('') : '<div class="card">Nobody is on the People list yet.</div>') + M.foot();
     $('padd').onclick = function () { personForm(null); };
     all('[data-p]').forEach(function (el) { el.onclick = function () { personForm(p.people[Number(el.getAttribute('data-p'))]); }; }); }
