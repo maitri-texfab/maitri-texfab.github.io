@@ -116,6 +116,8 @@
   // Redesign (1 Dec 2026): the bottom bar holds SECTIONS, the strip under the title holds that section's PAGES. A person sees
   // only the pages the engine allows them (page per role); a section with none of their pages does not appear.
   function sections(t) { var out = [], seen = {}; t.forEach(function (x) { var s = seen[x.section.id]; if (!s) { s = seen[x.section.id] = { id: x.section.id, name: x.section.name, icon: x.section.icon, tabs: [] }; out.push(s); } s.tabs.push(x); }); return out; }
+  /** Design review (27 Dec): the page strip fades at its right edge while more pages are hidden there. */
+  function edge() { var t = $('tabs'); if (!t) return; var f = function () { t.className = t.scrollLeft + t.clientWidth < t.scrollWidth - 2 ? 'more' : ''; }; t.onscroll = f; f(); }
   function cur(t) { return t.filter(function (q) { return q.id === TAB; })[0]; }
   // Layout rule (Tanmay, 3 Dec 17:34): 5 pages or fewer → the bottom bar holds the PAGES and there is no strip; more → sections + strip.
   var FLAT_MAX = 5;
@@ -130,6 +132,7 @@
     var mine = secs.filter(function (s) { return s.id === hs; })[0];
     $('tabs').innerHTML = mine ? mine.tabs.map(function (x) { var n = x.count ? x.count() : 0; return '<button data-tab="' + h(x.id) + '"' + (x.id === TAB ? ' class="on"' : '') + '>' + h(x.name) + (n ? '<span class="badge">' + n + '</span>' : '') + '</button>'; }).join('') : '';
     $('nav').hidden = !!PAGE || secs.length < 2; $('tabs').hidden = !!PAGE || !mine;
+    edge();
     all('#nav button').forEach(function (b) { b.onclick = function () { var s = secs.filter(function (q) { return q.id === b.getAttribute('data-sec'); })[0]; go(LASTTAB[s.id] && s.tabs.some(function (x) { return x.id === LASTTAB[s.id]; }) ? LASTTAB[s.id] : s.tabs[0].id); }; });
     all('#tabs button').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-tab')); }; }); }
   function go(id) { if (!TOKEN && PEEKOK && $('gate').hidden === false && !PEEK) { PEEK = true; ungate(); sync('Signing in\u2026'); } var t = tabs(); if (!t.length) { $('nav').innerHTML = ''; $('tabs').innerHTML = ''; $('tabs').hidden = true; $('title').textContent = 'Maitri'; $('view').innerHTML = '<div class="card">Your account (' + h(who()) + ') has no access yet. Ask Tanmay to add you.</div>'; return; }
@@ -144,6 +147,7 @@
   $('who').onclick = sheet;
   $('sheet').onclick = function (e) { if (e.target === this) this.hidden = true; };
   $('toast').onclick = function () { this.hidden = true; };
+  window.addEventListener('resize', edge);
   $('refresh').onclick = function () { if (PAGE) return toast('Go back first, then refresh.'); sync('Refreshing…');
     Promise.all(MODS.map(function (m) { var p = guard(m, 'start', function () { return m.start(true); }, null); return Promise.resolve(p).then(function () { return null; }, function (e) { return e; }); }))
       .then(function (errs) { sync(''); var e = errs.filter(function (x) { return x; })[0]; if (e && $('gate').hidden) toast('Could not refresh: ' + String(e && e.message || e), true); redraw(); }); };
