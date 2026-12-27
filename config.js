@@ -1,9 +1,9 @@
 // The Maitri company app: what it is made of. Screens only: nothing here is secret. The sign-in Client ID is public by
 // design (there is no client secret), and an engine's address answers nobody without a Google ID token of a maitri.in account.
-// A new department = one line in `modules` and its file under modules/. 6a1ddfb · 27 Dec 26 12:40 and the engine addresses are written in
+// A new department = one line in `modules` and its file under modules/. 1fd98b8 · 27 Dec 26 13:44 and the engine addresses are written in
 // when the site is built (scripts/make-app-site.sh).
 window.MAITRI_CONFIG = {
-  version: '6a1ddfb · 27 Dec 26 12:40',
+  version: '1fd98b8 · 27 Dec 26 13:44',
   clientId: '450946631995-tvnhp1ug4f1ut5ojombndkg6l11sodt4.apps.googleusercontent.com',
   domain: 'maitri.in',
   modules: [
