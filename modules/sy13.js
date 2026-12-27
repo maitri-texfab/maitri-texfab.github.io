@@ -83,19 +83,47 @@ function typeOf(f) { return f.type || PHOTO_KINDS[String(f.name || '').split('.'
 /** A photo taken or chosen on the phone, made no larger than 1,000 px (the size the engine keeps for showing) and sent as a JPG.
  *  S-341: a picture this browser cannot draw (HEIC on a computer, for example) is sent as it is, up to 20 MB, and the server
  *  has ImageKit make the reduced copy (asked as JPG); anything ImageKit cannot read either is refused here with the formats that work. */
-function readPhoto(file) { return new Promise(function (ok, bad) { var fr = new FileReader();
+/** S-342 (27 Dec, Tanmay "b"): a HEIC this browser cannot draw is opened on the phone by the HEIC reader (libheif 1.23.7 with
+ *  libde265 1.0.16, as built by heic-to 1.6.7, LGPL-3.0; vendor/heic/), a file on this site run as a worker: nothing from another
+ *  site, and the page's own security rules are not changed. Loaded only when such a photo is chosen; a fresh reader for each photo,
+ *  closed when it answers (review r1: never shared between two photos). Answers the picture's pixels; anything else (a fault,
+ *  no answer in 60 s) → null, and the photo goes the S-341 way (the server has ImageKit make the copy). */
+var HEIC_WORKER = 'vendor/heic/heic-worker.js';
+function heicPixels(file) { return new Promise(function (ok) {
+  if (typeof Worker === 'undefined' || file.size > 20000000) return ok(null);
+  var w = null, done = false, tm = null, end = function (v) { if (done) return; done = true; if (tm) clearTimeout(tm); try { if (w) w.terminate(); } catch (e) { /* gone */ } ok(v); };
+  try {
+    tm = setTimeout(function () { end(null); }, 60000);
+    w = new Worker(HEIC_WORKER);
+    w.onmessage = function (m) { end(m.data && m.data.imageData && m.data.imageData.width ? m.data.imageData : null); };
+    w.onerror = function () { end(null); };
+    (file.arrayBuffer ? file.arrayBuffer() : new Response(file).arrayBuffer()).then(function (buf) { if (!done) w.postMessage({ id: 'p', buffer: buf }, [buf]); }, function () { end(null); });
+  } catch (e) { end(null); } }); }
+/** The 1,000 px JPG (the size the engine keeps for showing) from anything the page can draw: an <img> or the reader's pixels. */
+function smallJpg(src, wd, ht) { var k = Math.min(1, 1000 / Math.max(wd, ht)), c = document.createElement('canvas'); c.width = Math.round(wd * k); c.height = Math.round(ht * k);
+  var from = src;
+  if (src && src.data && !src.nodeName) { from = document.createElement('canvas'); from.width = wd; from.height = ht; from.getContext('2d').putImageData(src, 0, 0); }
+  c.getContext('2d').drawImage(from, 0, 0, c.width, c.height); if (from !== src) { from.width = 1; from.height = 1; }
+  var data = c.toDataURL('image/jpeg', 0.85); return { type: 'image/jpeg', b64: data.split(',')[1], preview: data }; }
+function readPhoto(file, step) { return new Promise(function (ok, bad) { var fr = new FileReader();
   fr.onerror = function () { bad(new Error('The photo could not be read. Choose it again.')); };
   fr.onload = function () { var img = new Image(); img.onerror = function () { var t = typeOf(file);
-      if (RAW_OK.indexOf(t) >= 0 && file.size <= 20000000) return ok({ type: t, b64: String(fr.result).split(',')[1], preview: null, raw: true });
-      bad(new Error(file.size > 20000000 ? 'The photo is larger than 20 MB. Choose a smaller one.' : 'This kind of file cannot be used. Use a JPG, PNG, HEIC, WebP, AVIF or GIF photo.')); };
-    img.onload = function () { var k = Math.min(1, 1000 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); var data = c.toDataURL('image/jpeg', 0.85); ok({ type: 'image/jpeg', b64: data.split(',')[1], preview: data }); };
+      var raw = function () { if (RAW_OK.indexOf(t) >= 0 && file.size <= 20000000) return ok({ type: t, b64: String(fr.result).split(',')[1], preview: null, raw: true });
+        bad(new Error(file.size > 20000000 ? 'The photo is larger than 20 MB. Choose a smaller one.' : 'This kind of file cannot be used. Use a JPG, PNG, HEIC, WebP, AVIF or GIF photo.')); };
+      if (t !== 'image/heic' && t !== 'image/heif') return raw();
+      if (step) step('Opening the HEIC photo… (a few seconds)');
+      heicPixels(file).then(function (px) { if (!px) return raw(); try { ok(smallJpg(px, px.width, px.height)); } catch (e) { raw(); } }, raw); };
+    img.onload = function () { try { ok(smallJpg(img, img.width, img.height)); } catch (e) { bad(new Error('The photo could not be read. Choose it again.')); } };   // review r2: a drawing fault never leaves the tile stuck
     img.src = fr.result; };
   fr.readAsDataURL(file); }); }
 function photoTile(id, text) { return '<label class="tile" id="' + id + '_tile"><input type="file" accept="image/*" id="' + id + '"><span id="' + id + '_text">' + text + '</span><small>Camera, gallery or a file</small></label><div id="' + id + '_prev"></div>'; }
-function wirePhoto(id, hold) { $(id).onchange = function () { var f = this.files && this.files[0]; if (!f) return; $(id + '_text').textContent = 'Reading the photo…';
-  readPhoto(f).then(function (p) { hold.photo = { type: p.type, b64: p.b64, file: f }; hold.preview = p.preview; $(id + '_prev').innerHTML = p.preview ? '<img class="photo" src="' + p.preview + '" alt="the photo chosen">' : '<div class="nophoto">' + h(String(f.name || 'Photo')) + ' \u00b7 this browser cannot show it; the server makes the copy when you save</div>'; $(id + '_text').textContent = 'Photo chosen ✓ Tap to change it'; },
-    function (e) { $(id + '_text').textContent = 'Tap to add a photo'; M.toast(e.message, true); }); }; }
+/** review r1: each pick gets a number; only the newest pick's answer is used, and only while its page is still on screen
+// (`hold.busy` stops a save while a photo is still opening, so a save never goes without the photo the screen shows). */
+function wirePhoto(id, hold) { var box = $(id); box.onchange = function () { var f = this.files && this.files[0]; if (!f) return; $(id + '_text').textContent = 'Reading the photo…';
+  var n = hold.reads = (hold.reads || 0) + 1, mine = function () { return n === hold.reads && $(id) === box; }; hold.busy = true;
+  readPhoto(f, function (t) { if (mine()) $(id + '_text').textContent = t; }).then(function (p) { if (n !== hold.reads) return; hold.busy = false; if ($(id) !== box) return; hold.photo = { type: p.type, b64: p.b64, file: f }; hold.preview = p.preview; $(id + '_prev').innerHTML = p.preview ? '<img class="photo" src="' + p.preview + '" alt="the photo chosen">' : '<div class="nophoto">' + h(String(f.name || 'Photo')) + ' \u00b7 this browser cannot show it; the server makes the copy when you save</div>'; $(id + '_text').textContent = 'Photo chosen ✓ Tap to change it'; },
+    function (e) { if (n !== hold.reads) return; hold.busy = false; if ($(id) !== box) return; $(id + '_text').textContent = 'Tap to add a photo'; M.toast(e.message, true); }); }; }
+var STILL_OPENING = 'The photo is still opening. Wait a moment, then save.';
 /** Finding a design: on the phone, in the list of names, as you type. `pick({ no, key })`. */
 function find(q, limit) { var want = loose(q), a = [], b = [], k = keyOf(q); if (/^TEST-[A-Z0-9().-]+$/.test(k)) return [{ no: k, key: k, test: true }]; if (!IDX || want.length < 2) return [];
   for (var i = 0; i < IDX.length && a.length < limit; i++) { var at = IDX[i].s.indexOf(want); if (at === 0) a.push(IDX[i]); else if (at > 0 && b.length < limit) b.push(IDX[i]); }
@@ -122,7 +150,7 @@ DRAW.log = function (again) {
   wireFailed(); if (hold.preview) $('ph_prev').innerHTML = '<img class="photo" src="' + hold.preview + '" alt="the photo chosen">'; wirePhoto('ph', hold);
   all('[data-nl]').forEach(function (b) { b.onclick = function () { $('code').value = nl[Number(b.getAttribute('data-nl'))].no; $('code').oninput(); $('code').scrollIntoView({ block: 'center' }); }; });
   $('code').oninput = function () { var k = keyOf(this.value), hit = IDX && k.length > 3 && IDX.filter(function (x) { return x.key === k; })[0]; $('known').textContent = hit ? hit.no + ' is already in the master. Saving adds its photo and details.' : ''; };
-  $('save').onclick = function () { var code = $('code').value.trim().replace(/\s+/g, ' '); if (!code) return M.toast('Type the design number.', true); if (!hold.photo) return M.toast('Add a photo of the design.', true);
+  $('save').onclick = function () { var code = $('code').value.trim().replace(/\s+/g, ' '); if (!code) return M.toast('Type the design number.', true); if (hold.busy) return M.toast(STILL_OPENING, true); if (!hold.photo) return M.toast('Add a photo of the design.', true);
     var arg = { code: code, attrs: readSelects('log'), photo: hold.photo }, preview = hold.preview;
     send(code, 'appLogDesign', arg, function (r) { if (r.test) return; if (r.new_row && IDX) IDX.push({ no: r.no, key: r.key, s: loose(r.no) }); if (S.qc && S.can.qc) S.qc.check.push({ key: r.key, no: r.no, attrs: arg.attrs, entered_by: S.email, entered_at: 'just now', in_erp: r.new_row ? 'no' : 'yes', photo: '', has_photo: true, qc_status: 'draft' }); if (!M.paged()) M.nav(); },
       function (e) { FAILED.push({ arg: arg, why: e.message, preview: preview }); if (!M.paged() && M.tab() === 'sy13.log') DRAW.log(); });
@@ -143,7 +171,7 @@ function designForm(d) { var hold = { photo: null }, st = d.status === 'confirme
   $('view').innerHTML = '<div class="card"><div class="muted">' + st + '</div>' + photoBox(d) + (S.can.edit ? photoTile('ph', d.has_photo ? 'Tap to change the photo' : 'Tap to add a photo') + selects(d.attrs, 'edit') : '<p class="line">' + summary(d.attrs) + '</p>') + '</div>' +
     (S.can.edit ? '<div style="height:70px"></div><div class="dock"><button class="btn" id="save">Save the changes</button></div>' : '');
   fillPhotos(); if (!S.can.edit) return; wirePhoto('ph', hold);
-  $('save').onclick = function () { press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓');
+  $('save').onclick = function () { if (hold.busy) return M.toast(STILL_OPENING, true); press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓');
     if (S.check && !r.test && r.status === 'qc_ok') { S.check = S.check.filter(function (q) { return q.key !== r.key; }); r.mine = true; S.check.push(r); } if (M.paged() === d.no) designForm(r); }); }; }
 
 // ---- UI round (Tanmay 19 Dec): one card head, status pills, Undo instead of an instant save, search on every work list ----
