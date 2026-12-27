@@ -128,7 +128,7 @@ var STILL_OPENING = 'The photo is still opening. Wait a moment, then save.';
 function find(q, limit) { var want = loose(q), a = [], b = [], k = keyOf(q); if (/^TEST-[A-Z0-9().-]+$/.test(k)) return [{ no: k, key: k, test: true }]; if (!IDX || want.length < 2) return [];
   for (var i = 0; i < IDX.length && a.length < limit; i++) { var at = IDX[i].s.indexOf(want); if (at === 0) a.push(IDX[i]); else if (at > 0 && b.length < limit) b.push(IDX[i]); }
   return a.concat(b).slice(0, limit); }
-function finderHtml(id, hint) { return '<input type="search" id="' + id + '" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="' + h(hint || 'Type a design code, like KT 1234') + '"><div id="' + id + '_hits" style="margin-top:10px"></div>'; }
+function finderHtml(id, hint) { return '<input type="search" id="' + id + '" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="' + h(hint || 'Type a design code, like KT - 1234') + '"><div id="' + id + '_hits" style="margin-top:10px"></div>'; }
 function finder(id, pick, keep) { var box = $(id), hits = $(id + '_hits');
   var draw = function () { var q = box.value; if (loose(q).length < 2) { hits.innerHTML = ''; return; }
     if (!IDX && !find(q, 1).length) { hits.innerHTML = '<div class="card muted">Loading the list of designs…</div>'; return; }
@@ -144,7 +144,7 @@ DRAW.log = function (again) {
   var strip = NL === null ? (NLERR ? '<div class="card muted">Bought-not-logged list could not load: ' + h(NLERR) + '</div>' : '<div class="skel" style="height:70px"></div>')
     : nl.length ? '<div class="strip">' + nl.slice(0, 60).map(function (x, i) { return '<button class="nl" data-nl="' + i + '"><b>' + h(x.no) + '</b><small>' + h(x.supplier) + '</small><em>bought ' + h(x.last) + '</em></button>'; }).join('') + '</div>'
     : '<div class="card muted">Everything bought in the last 14 days is logged.</div>';
-  $('view').innerHTML = failedHtml() + '<div class="sect">Not logged yet · from the ERP' + (nl.length ? ' (' + nl.length + ')' : '') + '</div>' + strip +
+  $('view').innerHTML = failedHtml() + '<div class="sect">Not logged · from the ERP' + (nl.length ? ' (' + nl.length + ')' : '') + '</div>' + strip +
     '<div class="card"><label style="margin-top:0">Design number, exactly as in the ERP</label><input type="text" id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="KT - 1234" value="' + h(again ? again.arg.code : '') + '"><div id="known" class="muted" style="margin-top:6px"></div>' +
     '<label>Photo</label>' + photoTile('ph', hold.photo ? 'Photo chosen ✓ Tap to change it' : 'Take or choose a photo') + selects(again ? again.arg.attrs : {}, 'log') + '<button class="btn" id="save">Save design</button></div>' + M.foot();
   wireFailed(); if (hold.preview) $('ph_prev').innerHTML = '<img class="photo" src="' + hold.preview + '" alt="the photo chosen">'; wirePhoto('ph', hold);
@@ -152,11 +152,39 @@ DRAW.log = function (again) {
   $('code').oninput = function () { var k = keyOf(this.value), hit = IDX && k.length > 3 && IDX.filter(function (x) { return x.key === k; })[0]; $('known').textContent = hit ? hit.no + ' is already in the master. Saving adds its photo and details.' : ''; };
   $('save').onclick = function () { var code = $('code').value.trim().replace(/\s+/g, ' '); if (!code) return M.toast('Type the design number.', true); if (hold.busy) return M.toast(STILL_OPENING, true); if (!hold.photo) return M.toast('Add a photo of the design.', true);
     var arg = { code: code, attrs: readSelects('log'), photo: hold.photo }, preview = hold.preview;
-    send(code, 'appLogDesign', arg, function (r) { if (r.test) return; if (r.new_row && IDX) IDX.push({ no: r.no, key: r.key, s: loose(r.no) }); if (S.qc && S.can.qc) S.qc.check.push({ key: r.key, no: r.no, attrs: arg.attrs, entered_by: S.email, entered_at: 'just now', in_erp: r.new_row ? 'no' : 'yes', photo: '', has_photo: true, qc_status: 'draft' }); if (!M.paged()) M.nav(); },
+    send(code, 'appLogDesign', arg, function (r) { GAL.total = null; if (r.test) return; if (r.new_row && IDX) IDX.push({ no: r.no, key: r.key, s: loose(r.no) }); if (S.qc && S.can.qc) S.qc.check.push({ key: r.key, no: r.no, attrs: arg.attrs, entered_by: S.email, entered_at: 'just now', in_erp: r.new_row ? 'no' : 'yes', photo: '', has_photo: true, qc_status: 'draft' }); if (!M.paged()) M.nav(); },
       function (e) { FAILED.push({ arg: arg, why: e.message, preview: preview }); if (!M.paged() && M.tab() === 'sy13.log') DRAW.log(); });
     DRAW.log(); }; M.perf();
   if (NL === null && !NLERR) loadNotLogged().then(function () { if (!M.paged() && M.tab() === 'sy13.log') DRAW.log(); }); };
-// ---- Designs › Edit: find one, open it, correct it ----
+// ---- Designs › All (S-344, Tanmay 27 Dec 12:21): every design as a small card, newest first; type any part of a number or a detail ----
+// The server lists 60 at a time (logic.designs_list); the next 60 come as the end of the list scrolls into view. What was found and where
+// the person was stay while the app is open, so back from a design returns to the same place.
+var GAL = { q: '', rows: [], total: null, more: false, busy: false, err: '', y: 0, no: 0 }, GALOBS = null;   // GALOBS: one watcher for the end of the list (review r9)
+function galCard(d, i) { return '<button class="dcard" data-g="' + i + '"><span class="dthumb">' + (d.thumb ? '<img src="' + h(d.thumb) + '" alt="" loading="lazy">' : '<span>' + (d.has_photo ? 'Photo in Drive' : 'No photo') + '</span>') + '</span><span class="dno">' + h(d.no) + '</span><span class="dwhen">' + h(d.when || '') + '</span></button>'; }
+function galLoad(fresh) { if (GAL.busy && !fresh) return; var no = fresh ? ++GAL.no : GAL.no, q = GAL.q;
+  if (fresh) { GAL.rows = []; GAL.total = null; GAL.more = false; GAL.err = ''; }
+  GAL.busy = true; galDraw();
+  read('appDesigns', { q: q, offset: GAL.rows.length }).then(function (r) { if (no !== GAL.no) return; GAL.busy = false; GAL.rows = GAL.rows.concat((r && r.rows) || []); GAL.total = r && typeof r.total === 'number' ? r.total : GAL.rows.length; GAL.more = !!(r && r.more); galDraw(); },
+    function (e) { if (no !== GAL.no) return; GAL.busy = false; GAL.err = e.message; galDraw(); }); }
+function galDraw() { if (M.tab() !== 'sy13.all' || M.paged() || !$('dgrid')) return;
+  var n = GAL.total;
+  $('dinfo').textContent = GAL.err ? 'The designs could not be loaded: ' + GAL.err : n === null ? 'Loading designs…' : GAL.q ? (n ? n.toLocaleString('en-IN') + ' found' : '') : n.toLocaleString('en-IN') + ' designs · newest first';
+  $('dgrid').innerHTML = GAL.rows.map(galCard).join('');
+  $('dempty').innerHTML = GAL.q && n === 0 ? '<div class="card">No design matches “' + h(GAL.q) + '”.<button class="btn light" id="dclear">Clear the search</button></div>' : '';
+  $('dmore').hidden = !GAL.more && !GAL.busy; $('dmore').textContent = GAL.busy ? 'Loading…' : 'Show more'; $('dmore').disabled = GAL.busy;
+  if ($('dclear')) $('dclear').onclick = function () { $('dq').value = ''; GAL.q = ''; galLoad(true); };
+  all('[data-g]').forEach(function (b) { b.onclick = function () { var d = GAL.rows[Number(b.getAttribute('data-g'))]; GAL.y = $('view').scrollTop; openDesign({ no: d.no, key: d.key }); }; }); }
+DRAW.all = function () {
+  $('view').innerHTML = '<input type="search" id="dq" class="lsearch" placeholder="Search: any part of a number or a detail" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Search designs">' +
+    '<div id="dinfo" class="muted" style="margin:0 4px 10px" aria-live="polite"></div><div id="dgrid" class="dgrid"></div><div id="dempty"></div><button class="btn light" id="dmore" hidden>Show more</button>' + M.foot();
+  var box = $('dq'), tm = 0; box.value = GAL.q;
+  box.oninput = function () { clearTimeout(tm); var v = box.value; tm = setTimeout(function () { if (v.trim() === GAL.q.trim()) return; GAL.q = v.trim(); GAL.y = 0; galLoad(true); }, 300); };
+  $('dmore').onclick = function () { galLoad(false); };
+  if (GALOBS) GALOBS.disconnect(); GALOBS = null;
+  if (typeof IntersectionObserver !== 'undefined') { GALOBS = new IntersectionObserver(function (es) { if (es[0].isIntersecting && GAL.more && !GAL.busy) galLoad(false); }, { root: $('view'), rootMargin: '400px' }); GALOBS.observe($('dmore')); }
+  if (GAL.total === null && !GAL.busy) galLoad(true); else galDraw();
+  if (GAL.y) $('view').scrollTop = GAL.y; M.perf(); };
+// ---- Designs › Edit: find one, open it, correct it (kept for the code path; the page itself is folded into All since S-344) ----
 var lastQuery = '';
 DRAW.edit = function () {
   $('view').innerHTML = finderHtml('q') + '<div id="hint" class="muted" style="padding:6px 4px">' + (IDX ? IDX.length.toLocaleString('en-IN') + ' designs. Type part of a number to find one.' : 'Loading the list of designs…') + '</div>' + M.foot();
@@ -165,13 +193,13 @@ DRAW.edit = function () {
 function failedHtml() { return FAILED.map(function (f, i) { return '<div class="card late"><div class="code">' + h(f.arg.code) + ' was not saved</div><p class="muted">' + h(f.why) + '</p><div class="row"><button class="btn small" data-fix="' + i + '">Open it again</button><button class="btn small light" data-drop="' + i + '">Discard</button></div></div>'; }).join(''); }
 function wireFailed() { all('[data-fix]').forEach(function (b) { b.onclick = function () { var f = FAILED.splice(Number(b.getAttribute('data-fix')), 1)[0]; DRAW.log(f); }; });
   all('[data-drop]').forEach(function (b) { b.onclick = function () { FAILED.splice(Number(b.getAttribute('data-drop')), 1); M.go(); }; }); }
-function openDesign(x) { M.page(x.no, '<div class="skel" style="height:200px"></div><div class="skel"></div><div class="skel"></div>');
+function openDesign(x) { M.page(x.no, '<div class="skel" style="height:200px"></div><div class="skel"></div><div class="skel"></div>', null, function () { openDesign(x); });
   call('appDesign', x.key).then(function (d) { if (M.paged() === x.no) designForm(d); }, function (e) { M.toast(e.message, true); if (M.paged() === x.no) M.go(); }); }
-function designForm(d) { var hold = { photo: null }, st = d.status === 'confirmed' ? '<span class="tag green">Checked</span> by ' + h(d.confirmed_by) + ', ' + h(d.confirmed_at) : d.status === 'qc_ok' ? '<span class="tag amber">QC passed · waiting for a check</span> entered by ' + h(d.entered_by) : d.status === 'draft' ? '<span class="tag amber">Waiting for QC</span> entered by ' + h(d.entered_by) : d.status === 'qc_failed' ? '<span class="tag red">QC failed</span> · waiting for a decision' : d.status === 'qc_returned' ? '<span class="tag red">Returned to vendor</span>' : '<span class="tag">Not logged yet</span>';
+function designForm(d) { var hold = { photo: null }, st = d.status === 'confirmed' ? '<span class="tag green">Confirmed</span> by ' + h(d.confirmed_by) + ', ' + h(d.confirmed_at) : d.status === 'qc_ok' ? '<span class="tag amber">QC passed · to confirm</span> entered by ' + h(d.entered_by) : d.status === 'draft' ? '<span class="tag amber">Waiting for QC</span> entered by ' + h(d.entered_by) : d.status === 'qc_failed' ? '<span class="tag red">QC failed</span> · waiting for a decision' : d.status === 'qc_returned' ? '<span class="tag red">Returned to vendor</span>' : '<span class="tag">Not logged</span>';
   $('view').innerHTML = '<div class="card"><div class="muted">' + st + '</div>' + photoBox(d) + (S.can.edit ? photoTile('ph', d.has_photo ? 'Tap to change the photo' : 'Tap to add a photo') + selects(d.attrs, 'edit') : '<p class="line">' + summary(d.attrs) + '</p>') + '</div>' +
     (S.can.edit ? '<div style="height:70px"></div><div class="dock"><button class="btn" id="save">Save the changes</button></div>' : '');
   fillPhotos(); if (!S.can.edit) return; wirePhoto('ph', hold);
-  $('save').onclick = function () { if (hold.busy) return M.toast(STILL_OPENING, true); press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓');
+  $('save').onclick = function () { if (hold.busy) return M.toast(STILL_OPENING, true); press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓'); GAL.total = null;   /* S-344: All reads the list again next time, so the change shows */
     if (S.check && !r.test && r.status === 'qc_ok') { S.check = S.check.filter(function (q) { return q.key !== r.key; }); r.mine = true; S.check.push(r); } if (M.paged() === d.no) designForm(r); }); }; }
 
 // ---- UI round (Tanmay 19 Dec): one card head, status pills, Undo instead of an instant save, search on every work list ----
@@ -196,7 +224,7 @@ DRAW.qc = function () { var q = S.qc || { check: [], failed: [] }, list = q.chec
   var html = searchBox(list.length + bad.length);
   if (S.can.qc) html += '<div class="sect">Waiting for QC' + (list.length ? ' (' + list.length + ')' : '') + '</div>' + (list.length ? list.map(function (d, i) { return card(d, i, 'k') +
     '<label>Note (needed for Fail)</label><input type="text" id="kn' + i + '" maxlength="500" placeholder="What is wrong with the goods"><div class="row"><button class="btn go" data-k="' + i + '" data-r="pass">Pass</button><button class="btn light" data-k="' + i + '" data-r="fail">Fail</button></div></div>'; }).join('') : '<div class="card muted">Nothing is waiting for QC.</div>');
-  if (S.can.qc_decide) html += '<div class="sect" style="margin-top:16px">QC failed · decide' + (bad.length ? ' (' + bad.length + ')' : '') + '</div>' + (bad.length ? bad.map(function (d, i) { return card(d, i, 'f') +
+  if (S.can.qc_decide) html += '<div class="sect" style="margin-top:16px">QC failed' + (bad.length ? ' (' + bad.length + ')' : '') + '</div>' + (bad.length ? bad.map(function (d, i) { return card(d, i, 'f') +
     '<p style="margin:8px 0 0"><span class="tag red">' + (d.qc_status === 'qc_returned' ? 'Returned to vendor' : 'Failed') + '</span> by ' + h(d.qc_by) + ', ' + h(d.qc_at) + '</p>' + (d.qc_note ? '<p class="line">' + h(d.qc_note) + '</p>' : '') +
     (d.mine ? '<p class="muted">You did this check, so someone else decides.</p>' : '<label>Note (needed for Accept anyway)</label><input type="text" id="fn' + i + '" maxlength="500"><div class="row"><button class="btn small" data-f="' + i + '" data-d="reinspect">Re-inspect</button>' +
       (d.qc_status === 'qc_returned' ? '' : '<button class="btn small light" data-f="' + i + '" data-d="return">Return to vendor</button>') + '<button class="btn small go" data-f="' + i + '" data-d="accept">Accept anyway</button></div>') + '</div>'; }).join('') : '<div class="card muted">No failed QC is waiting for a decision.</div>');
@@ -309,13 +337,13 @@ function listChange(a, v, action, sure) { (LISTBUSY[a] = LISTBUSY[a] || {})[v] =
 // ---- Rates › Propose: confirmed designs with no rate yet; any other design by its number ----
 var PROP = null;
 RATE.propose = function () { if (PROP === null) { $('rbody').innerHTML = '<div class="skel"></div><div class="skel"></div>'; read('appToPropose').then(function (r) { PROP = r; if (M.tab() === 'sy13.propose' && !M.paged()) DRAW.propose(); }, function (e) { $('rbody').innerHTML = '<div class="card muted">' + h(e.message) + '</div>'; }); return; }
-  $('rbody').innerHTML = '<p class="muted" style="margin:2px 4px 10px">A–D are the rates for customer grades A, B, C and D. They go to Vikram for approval.</p>' +
-    (PROP.length ? searchBox(Math.min(PROP.length, 40)) + PROP.slice(0, 40).map(function (d, i) { return '<div class="card" id="p' + i + '" data-find="' + findAttr(d) + '">' + dhead(d, 'confirmed') + photoBox(d) + rateInputs('p' + i + '_') + '<button class="btn" data-i="' + i + '">Send to Vikram</button></div>'; }).join('') : '<div class="card">No confirmed design is waiting for rates.</div>') +
+  $('rbody').innerHTML = '<p class="muted" style="margin:2px 4px 10px">A–D are the rates for customer grades A, B, C and D. They then go for approval.</p>' +
+    (PROP.length ? searchBox(Math.min(PROP.length, 40)) + PROP.slice(0, 40).map(function (d, i) { return '<div class="card" id="p' + i + '" data-find="' + findAttr(d) + '">' + dhead(d, 'confirmed') + photoBox(d) + rateInputs('p' + i + '_') + '<button class="btn" data-i="' + i + '">Send for approval</button></div>'; }).join('') : '<div class="card">No confirmed design is waiting for rates.</div>') +
     '<div class="sect" style="margin-top:16px">Another design</div><div id="other"></div>';
   fillPhotos(); RATE.enter.call(null, 'other');
   all('#rbody .btn[data-i]').forEach(function (b) { b.onclick = function () { var i = Number(b.getAttribute('data-i')), d = PROP[i], v = readRates('p' + i + '_'), card = $('p' + i); if (!ratesOk(v)) return M.toast('Enter all four rates as numbers.', true);
     card.className = 'card pending'; card.innerHTML = '<span class="tag green">Sending…</span> <b>' + h(d.no) + '</b>';
-    call('appRateEnter', Object.assign({ code: d.no }, v)).then(function () { PROP = PROP.filter(function (q) { return q.key !== d.key; }); card.className = 'card'; card.innerHTML = '<span class="tag green">Sent to Vikram ✓</span> <b>' + h(d.no) + '</b>'; M.nav(); },
+    call('appRateEnter', Object.assign({ code: d.no }, v)).then(function () { PROP = PROP.filter(function (q) { return q.key !== d.key; }); card.className = 'card'; card.innerHTML = '<span class="tag green">Sent for approval ✓</span> <b>' + h(d.no) + '</b>'; M.nav(); },
       function (e) { M.toast(d.no + ' was NOT sent: ' + e.message, true); DRAW.propose(); }); }; }); };
 // ---- Home › Control centre: for every staff member (ruling 3 Dec 17:11). A step whose role the person holds opens their page;
 // Admin opens a read-only list of what waits at any step (17:13, 'a'); every other step is muted and does nothing. ----
@@ -324,25 +352,42 @@ var CTRL = null;
 function age(d) { if (!d) return ''; var t = new Date(d + 'T00:00:00'); if (isNaN(t)) return '<span class="muted">oldest ' + h(d) + '</span>';
   var n = Math.floor((Date.now() - t) / 86400000), lab = n <= 0 ? 'today' : n === 1 ? '1 day' : n + ' days';
   return '<span class="age' + (n >= 5 ? ' red' : n >= 2 ? ' amber' : '') + '">oldest ' + lab + '</span>'; }
-var ROLEWORD = { log: 'Log', qc: 'QC check', qc_decide: 'QC decide', edit: 'Edit', check: 'Confirm', lists: 'Lists', rate_enter: 'Propose rates', rate_approve: 'Approve rates', rate_erp: 'Rates in ERP', see_rates: 'See rates', control: 'Admin' };
+var ROLEWORD = { log: 'Log design', qc: 'QC check', qc_decide: 'QC decide', edit: 'Edit details', check: 'Confirm details', lists: 'Manage lists', propose: 'Propose rates', rate_approve: 'Approve rates', rate_erp: 'Rates in ERP', see_rates: 'See rates', control: 'Admin' };   // review r1: the roles' own names, as in Admin › People (logic.role_labels)
+/** Design review (27 Dec): one name per step wherever a step is named (Home, section headings, status tags, the rate pages' titles);
+ *  the roles keep their own names (Admin › People). The database's own labels are not changed. */
+var STEPNAME = { not_logged: ['Not logged', 'Log design'], qc: ['Waiting for QC', 'QC check'], qc_failed: ['QC failed', 'QC decide'], confirm: ['To confirm', 'Confirm details'],
+  propose: ['Rate to propose', 'Propose rates'], approve: ['Rate to approve', 'Approve rates'], erp: ['Rate to ERP', 'Rates in ERP'], differences: ['Differences', 'Admin'] };   // [step name, the role that acts on it]
+function named(s) { var w = STEPNAME[s.id]; return w ? Object.assign({}, s, { label: w[0], owner: w[1] }) : s; }
+/** Design review (27 Dec): the roles moved off Home into the account sheet (tap your initial → My roles). */
+function rolesPage() { M.page('My roles', whoLine(), null, rolesPage); }
 function whoLine() { var r = Object.keys(ROLEWORD).filter(function (k) { return S.can[k]; }).map(function (k) { return '<span>' + ROLEWORD[k] + '</span>'; });
   return '<div class="who"><div class="muted" style="font-size:12px">Signed in as ' + h(S.email) + '</div><div class="rolechips">' + r.join('') + '</div></div>'; }
 function ctrlTap(s) { if (!s) return; if (s.open) return M.go('sy13.' + ({ not_logged: 'log', qc: 'qc', qc_failed: 'qc', confirm: 'confirm', propose: 'propose', approve: 'approve', erp: 'erp', differences: 'differences' })[s.id]);
-  if (!s.list) return; M.page(s.label, '<div class="skel"></div><div class="skel"></div>');
+  if (!s.list || !LISTED[s.id]) return; M.page(s.label, '<div class="skel"></div><div class="skel"></div>', null, function () { ctrlTap(s); });
   call('appControlList', { step: s.id }).then(function (r) { if (M.paged() !== s.label) return;
-    $('view').innerHTML = '<p class="muted" style="margin:2px 4px 10px">Waiting at this step, oldest first. Read only.</p>' + (r.rows.length ? '<div class="card">' + r.rows.map(function (x) { return '<div class="hrow"><div style="flex:1"><div style="font-weight:600">' + h(x.item) + '</div>' + (x.note ? '<div class="muted" style="font-size:12px">' + h(x.note) + '</div>' : '') + '</div><div style="text-align:right" class="muted"><div style="font-size:12px">' + h(x.who) + '</div><div style="font-size:11px">' + h(x.since) + '</div></div></div>'; }).join('') + '</div>' : '<div class="card">Nothing waiting.</div>'); },
+    $('view').innerHTML = '<p class="muted" style="margin:2px 4px 10px">Waiting at this step, oldest first. Tap one to open it.</p>' + (r.rows.length ? '<div class="card">' + r.rows.map(function (x, i) { return '<div class="hrow tap" role="button" tabindex="0" data-row="' + i + '"><div style="flex:1"><div style="font-weight:600">' + h(x.item) + '</div>' + (x.note ? '<div class="muted" style="font-size:12px">' + h(x.note) + '</div>' : '') + '</div><div style="text-align:right" class="muted"><div style="font-size:12px">' + h(x.who) + '</div><div style="font-size:12px">' + h(x.since) + '</div></div><span class="chev">›</span></div>'; }).join('') + '</div>' : '<div class="card">Nothing waiting.</div>');
+    all('[data-row]').forEach(function (el) { var x = r.rows[Number(el.getAttribute('data-row'))];   // S-343 (Tanmay 11:38 "everything should be tappable"): a row opens its design
+      el.onclick = function () { if (s.id !== 'not_logged') return openDesign({ no: x.item, key: keyOf(x.item) });
+        if (S.can.log) return M.go('sy13.log'); M.toast('Not in the master yet. Someone with the Log design role logs it on the Log page.'); };
+      el.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.onclick(); } }; }); },
     function (e) { if (M.paged() === s.label) $('view').innerHTML = '<div class="card">' + h(e.message) + '</div>'; }); }
 // 26 Dec (seamless opening): the counts come with the opening (appOpen) and are kept on the phone (counts only), so the page
 // draws at once; it is read again in the background when older than 30 s. The not-logged count likewise (60 s).
 var NLC = null;
+/** The steps whose list the database gives an Admin (logic.control_list; Not logged added by p1_017, S-343). Differences has none:
+ *  an Admin opens it through its own page (diffs), so only someone without the role sees it grey. */
+var LISTED = { not_logged: 1, qc: 1, qc_failed: 1, confirm: 1, propose: 1, approve: 1, erp: 1 };   // not_logged: p1_017 (S-343)
 function drawCtrl(c) { if (M.tab() !== 'sy13.control' || M.paged()) return; var by = {}; c.steps.forEach(function (s) { by[s.id] = Object.assign({}, s); });
   if (NLC && by.not_logged && by.not_logged.pending) { by.not_logged.n = NLC.n; by.not_logged.oldest = NLC.oldest; by.not_logged.pending = false; }
+  if (by.differences && by.differences.pending && S.diffs && AT.diffs) { by.differences.n = diffCount(); by.differences.pending = false; }   // S-344: the real number, not "…"
+  Object.keys(by).forEach(function (k) { by[k] = named(by[k]); });
   c = Object.assign({}, c, { steps: c.steps.map(function (s) { return by[s.id]; }) });
-    var n = function (s) { return s.n === null ? (s.pending ? '…' : '?') : s.n; }, live = function (s) { return s.open || s.list; };
-    var tile = function (s, lab, sub, red, val) { return '<div class="card' + (live(s) ? ' tap' : ' muted-step') + '" data-step="' + s.id + '"><div class="big' + (red ? ' red' : '') + '">' + (val === undefined ? n(s) : val) + '</div><div style="font-size:13px;font-weight:600">' + lab + '</div><div class="muted" style="font-size:11px">' + sub + '</div></div>'; };
-    $('view').innerHTML = whoLine() + '<div class="tiles">' + tile(by.not_logged, 'Not logged', 'bought, not in master', by.not_logged.n > 0) + tile(by.qc, 'Waiting for QC', 'logged, goods not checked') + tile(by.qc_failed, 'QC failed', 'waiting for a decision', by.qc_failed.n > 0) + tile(by.confirm, 'To confirm', 'QC passed, not checked') + tile(by.approve, 'Rates waiting', 'proposed, not approved') + tile(by.erp, 'ERP overdue', 'approved over a day ago', by.erp.late > 0, by.erp.late) + '</div>' +
-      '<div class="card"><div class="sect" style="margin:0 0 4px">By step · oldest waiting</div>' + c.steps.map(function (s) { return '<div class="hrow' + (live(s) ? ' tap' : ' muted-step') + '" data-step="' + s.id + '"><div style="flex:1"><div style="font-weight:600;font-size:14px">' + h(s.label) + '</div><div class="muted" style="font-size:12px">' + h(s.owner) + '</div></div><div style="text-align:right"><div style="font-weight:600">' + n(s) + '</div><div style="font-size:11px">' + age(s.oldest) + (s.late ? ' <span class="muted">· ' + s.late + ' late</span>' : '') + '</div></div>' + (live(s) ? '<span class="chev">›</span>' : '') + '</div>'; }).join('') + '</div>' + '<p class="muted" style="font-size:11px;margin:4px 6px">Counts as of ' + h(new Date(c.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })) + (c.took ? ' · built in ' + (c.took.total_ms / 1000).toFixed(1) + ' s' + (c.took.parts ? ' (' + Object.keys(c.took.parts).filter(function (k) { return c.took.parts[k] >= 100; }).map(function (k) { return k + ' ' + (c.took.parts[k] / 1000).toFixed(1); }).join(', ') + ')' : '') : '') + '<span id="nlms"></span>' + (c.cached ? ' · shared' : '') + '</p>' + M.foot(); M.perf();
-    all('[data-step]').forEach(function (el) { el.onclick = function () { ctrlTap(by[el.getAttribute('data-step')]); }; });
+    var n = function (s) { return s.n === null ? (s.pending && live(s) ? '…' : '–') : s.n; }, live = function (s) { return s.open || (s.list && LISTED[s.id]); };
+    var tap = function (s) { return live(s) ? ' tap" role="button" tabindex="0' : ' muted-step" title="You have no permission for this step'; };   // Tanmay 27 Dec 11:22: grey = no permission
+    var tile = function (s, lab, sub, red, val) { return '<div class="card' + tap(s) + '" data-step="' + s.id + '"><div class="big' + (red ? ' red' : '') + '">' + (val === undefined ? n(s) : val) + '</div><div style="font-size:13px;font-weight:600">' + lab + '</div><div class="muted" style="font-size:12px">' + sub + '</div></div>'; };
+    $('view').innerHTML = '<div class="tiles">' + tile(by.not_logged, 'Not logged', 'bought, not in master', by.not_logged.n > 0) + tile(by.qc, 'Waiting for QC', 'logged, goods not checked') + tile(by.qc_failed, 'QC failed', 'waiting for a decision', by.qc_failed.n > 0) + tile(by.confirm, 'To confirm', 'QC passed, not confirmed') + tile(by.approve, 'Rate to approve', 'proposed, not approved') + tile(by.erp, 'Rate to ERP · late', 'approved over a day ago', by.erp.late > 0, by.erp.late) + '</div>' +
+      '<div class="card"><div class="sect" style="margin:0 0 4px">By step · oldest waiting</div>' + c.steps.map(function (s) { return '<div class="hrow' + tap(s) + '" data-step="' + s.id + '"><div style="flex:1"><div style="font-weight:600;font-size:14px">' + h(s.label) + '</div><div class="muted" style="font-size:12px">' + h(s.owner) + '</div></div><div style="text-align:right"><div style="font-weight:600">' + n(s) + '</div><div style="font-size:12px">' + age(s.oldest) + (s.late ? ' <span class="muted">· ' + s.late + ' late</span>' : '') + '</div></div>' + (live(s) ? '<span class="chev">›</span>' : '') + '</div>'; }).join('') + '</div>' + '<p class="muted" style="font-size:12px;margin:4px 6px">Counts as of ' + h(new Date(c.at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })) + (c.took ? ' · built in ' + (c.took.total_ms / 1000).toFixed(1) + ' s' + (c.took.parts ? ' (' + Object.keys(c.took.parts).filter(function (k) { return c.took.parts[k] >= 100; }).map(function (k) { return k + ' ' + (c.took.parts[k] / 1000).toFixed(1); }).join(', ') + ')' : '') : '') + '<span id="nlms"></span>' + (c.cached ? ' · shared' : '') + '</p>' + M.foot(); M.perf();
+    all('[data-step]').forEach(function (el) { el.onclick = function () { ctrlTap(by[el.getAttribute('data-step')]); }; el.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.onclick(); } }; });
   var m = $('nlms'); if (m && NLC) m.textContent = ' · ERP purchase check ' + (Number(NLC.ms) / 1000).toFixed(1) + ' s';
   // 5 Dec: the not-logged count is read AFTER the page is drawn, so nobody waits for it to open the app
   if (by.not_logged && by.not_logged.pending && !OPENING && stale('nlc', 60000)) read('appNotLoggedCount').then(function (r) { NLC = r; AT.nlc = Date.now(); remember(); if (CTRL) drawCtrl(CTRL); }, function () { /* the tile keeps its "…" */ }); }
@@ -355,11 +400,11 @@ function personForm(p) { var isNew = !p, d = PEOPLE.defs, has = function (id) { 
   M.page(isNew ? 'Add a person' : (p.name || p.email), '<div class="card"><label style="margin-top:0">Company email</label><input type="email" id="pe" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="name@maitri.in" value="' + h(isNew ? '' : p.email) + '"' + (isNew ? '' : ' readonly') + '>' +
     '<label>Name</label><input type="text" id="pn" autocomplete="off" value="' + h(isNew ? '' : p.name) + '"><label>Roles</label><div class="rolepick">' +
     d.map(function (r) { return '<label class="rp"><input type="checkbox" data-role="' + h(r.id) + '"' + (has(r.id) ? ' checked' : '') + '><span>' + h(r.label) + '</span></label>'; }).join('') + '</div>' +
-    '<button class="btn go" id="psave">' + (isNew ? 'Add person' : 'Save changes') + '</button><p class="muted" style="font-size:12px">The change shows the next time they open the app. Untick every role to take their access away.</p></div>');
+    '<button class="btn go" id="psave">' + (isNew ? 'Add person' : 'Save changes') + '</button><p class="muted" style="font-size:12px">The change shows the next time they open the app. Untick every role to take their access away.</p></div>', null, function () { personForm(p); });
   $('psave').onclick = function () { var roles = all('[data-role]').filter(function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-role'); });
     press(this, 'appPeopleSave', { email: $('pe').value.trim(), name: $('pn').value.trim(), roles: roles }, function (r) { PEOPLE = r; AT.people = Date.now(); M.toast((isNew ? 'Added ' : 'Saved ') + $('pe').value.trim() + ' ✓'); M.go('sy13.people'); }); }; }
 function drawPeople(p) { if (M.tab() !== 'sy13.people' || M.paged()) return;
-    $('view').innerHTML = '<button class="btn go" id="padd" style="margin-bottom:12px">+ Add a person</button>' +
+    $('view').innerHTML = '<button class="btn" id="padd" style="margin-bottom:12px">+ Add a person</button>' +
       (p.people.length ? p.people.map(function (x, i) { return '<div class="card tap" data-p="' + i + '"><div style="display:flex;align-items:center"><div style="flex:1"><div style="font-weight:600">' + h(x.name || x.email) + '</div><div class="muted" style="font-size:12px;margin-bottom:6px">' + h(x.email) + '</div></div><span class="chev">›</span></div><div class="rolechips">' + (x.roles.length ? x.roles.map(function (r) { return '<span>' + h(r) + '</span>'; }).join('') : '<em class="muted">no roles</em>') + '</div></div>'; }).join('') : '<div class="card">Nobody is on the People list yet.</div>') + M.foot();
     $('padd').onclick = function () { personForm(null); };
     all('[data-p]').forEach(function (el) { el.onclick = function () { personForm(p.people[Number(el.getAttribute('data-p'))]); }; }); }
@@ -405,7 +450,7 @@ function opened(s, t0, old) { var x = s.idx; CTRL = s.ctrl || CTRL; NLC = s.nlc 
   background(); return changed; }
 /** After opening, one read at a time, the other pages' data (26 Dec): pages then draw from memory without waiting. */
 function background() { var c = S.can || {}, q = [];
-  if (S.diffs_later) q.push(function () { return read('appDiffs').then(function (r) { S.diffs = r; AT.diffs = Date.now(); M.nav(); if (M.tab() === 'sy13.differences' && !M.paged()) DRAW.differences(); }, function (e) { M.toast('Differences could not be loaded: ' + e.message, true); }); });   // P-1: after the page opens
+  if (S.diffs_later) q.push(function () { return read('appDiffs').then(function (r) { S.diffs = r; AT.diffs = Date.now(); M.nav(); if (M.tab() === 'sy13.differences' && !M.paged()) DRAW.differences(); if (M.tab() === 'sy13.control' && !M.paged() && CTRL) drawCtrl(CTRL); }, function (e) { M.toast('Differences could not be loaded: ' + e.message, true); }); });   // P-1: after the page opens
   if (c.log) q.push(function () { return loadNotLogged(true).then(function () { M.nav(); }); });
   if (c.propose) q.push(function () { return PROP !== null ? null : read('appToPropose').then(function (r) { PROP = r; M.nav(); }, function () { /* the page asks again */ }); });
   if (c.control) q.push(function () { return read('appPeople').then(function (p) { PEOPLE = p; AT.people = Date.now(); }, function () { /* the page asks again */ }); });
@@ -434,23 +479,26 @@ var PAGEICON = { control: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rec
   ratecard: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/>', people: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6"/><path d="M17 8h4M19 6v4"/>',
   differences: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>' };
 var SEC = { home: { id: 'home', name: 'Home', icon: ICON.home }, designs: { id: 'designs', name: 'Designs', icon: ICON.designs }, rates: { id: 'rates', name: 'Rates', icon: ICON.rates }, admin: { id: 'admin', name: 'Admin', icon: ICON.admin } };
+/** Differences that need someone (the page's own count, used by its tab and by Home since S-344). */
+function diffCount() { return (S.diffs || []).filter(function (r) { return !r.waiting && (r.may.length || r.pick_design); }).length; }
 function tabs() { if (!S) return []; var c = S.can, t = [], add = function (sec, id, name, title, count) { t.push({ id: id, name: name, title: title, icon: PAGEICON[id] || SEC[sec].icon, section: SEC[sec], count: count, draw: DRAW[id] }); };
   if (c.dash) add('home', 'control', 'Control centre', 'Control centre');   // first: the page everyone opens on
+  if (c.dash) add('designs', 'all', 'All', 'All designs');   // S-344 (Tanmay 27 Dec 12:21): every design as a card, newest first; replaces Edit (a card opens the design, editable with the Edit role)
   if (c.log) add('designs', 'log', 'Log', 'Log designs', function () { return NL ? NL.filter(function (x) { return !IDX || !IDX.some(function (q) { return q.key === keyOf(x.no); }); }).length : 0; });
   if (c.qc || c.qc_decide) add('designs', 'qc', 'QC', 'QC of the goods', function () { var q = S.qc || { check: [], failed: [] }; return (c.qc ? q.check.filter(function (d) { return !d.gone; }).length : 0) + (c.qc_decide ? q.failed.filter(function (d) { return !d.gone && !d.mine; }).length : 0); });
   if (c.check) add('designs', 'confirm', 'Confirm', 'Confirm designs', function () { return (S.check || []).filter(function (d) { return !d.mine && !d.gone; }).length; });
-  if (c.edit) add('designs', 'edit', 'Edit', 'Edit designs');
   if (c.lists) add('designs', 'choices', 'Choices', 'Choices');
-  if (c.propose) add('rates', 'propose', 'Propose', 'Propose rates', function () { return PROP ? PROP.length : 0; });
-  if (c.rate_approve) add('rates', 'approve', 'Approve', 'Approve rates', function () { return S.rates ? S.rates.waiting.length : 0; });
-  if (c.rate_erp) add('rates', 'erp', 'To ERP', 'Rates to ERP', function () { return S.rates ? S.rates.erp.length : 0; });
+  if (c.propose) add('rates', 'propose', 'Propose', 'Rate to propose', function () { return PROP ? PROP.length : 0; });
+  if (c.rate_approve) add('rates', 'approve', 'Approve', 'Rate to approve', function () { return S.rates ? S.rates.waiting.length : 0; });
+  if (c.rate_erp) add('rates', 'erp', 'To ERP', 'Rate to ERP', function () { return S.rates ? S.rates.erp.length : 0; });
   if (c.see_rates) add('rates', 'ratecard', 'Rate card', 'Rate card');
   if (c.control) add('admin', 'people', 'People', 'People');
   if (c.diffs || c.control) add('admin', 'photos', 'Photos', 'Photos not yet whole', function () { return (S.pmiss || []).length; });
-  if (c.diffs) add('admin', 'differences', 'Differences', 'Differences', function () { return (S.diffs || []).filter(function (r) { return !r.waiting && (r.may.length || r.pick_design); }).length; });
+  if (c.diffs) add('admin', 'differences', 'Differences', 'Differences', diffCount);
   return t; }
-/** For the owner: roles read again from the engine now, not from what it remembers (after MIS has changed a role). */
-function menu() { return S && S.owner ? [{ label: 'Check the photo link (MIS)', run: function () { M.sync('Checking\u2026'); call('appVouchCheck').then(function (r) { M.sync(''); if (r && r.via === 'pass') M.toast('Photo link works \u2713 (' + (r.email || '?') + ', through the server)'); else M.toast('Not tested: this phone is signed in with Google, not with its own pass yet. Close the app, open it again, then check again.', true); }, function (e) { M.sync(''); M.toast('Photo link: ' + e.message, true); }); } },   /* S-340: the vouch read-back */
+/** The account sheet's lines: My roles for everyone; for the owner also the photo-link check and reading roles again now. */
+function menu() { return (S && S.can ? [{ label: 'My roles', run: rolesPage }] : []).concat(menuOwner()); }   // design review 27 Dec: the roles live here, not on Home
+function menuOwner() { return S && S.owner ? [{ label: 'Check the photo link (MIS)', run: function () { M.sync('Checking\u2026'); call('appVouchCheck').then(function (r) { M.sync(''); if (r && r.via === 'pass') M.toast('Photo link works \u2713 (' + (r.email || '?') + ', through the server)'); else M.toast('Not tested: this phone is signed in with Google, not with its own pass yet. Close the app, open it again, then check again.', true); }, function (e) { M.sync(''); M.toast('Photo link: ' + e.message, true); }); } },   /* S-340: the vouch read-back */
   { label: 'Read my roles again now', run: function () { M.sync('Reading roles…'); call('appRefreshRoles').then(function (s) { S = s; M.sync(''); remember(); if (!M.paged()) M.go(); else M.nav(); M.toast('Roles read again ✓'); }, function (e) { M.sync(''); M.toast(e.message, true); }); } }] : []; }
 DRAW.propose = rpage(function () { RATE.propose(); }); DRAW.approve = rpage(function () { RATE.approve(); }); DRAW.erp = rpage(function () { RATE.erp(); }); DRAW.ratecard = rpage(function () { RATE.read(); });
 /** Admin › Photos (S-335 r9, Tanmay 25 Dec 13:41 "nothing lost quietly"): app photos whose full-size original has not reached
@@ -458,13 +506,13 @@ DRAW.propose = rpage(function () { RATE.propose(); }); DRAW.approve = rpage(func
 DRAW.photos = function () {
   var head = '<p class="muted" style="margin:2px 4px 10px">Photos saved in the app whose full-size copy has not reached Drive yet (after 10 minutes; at most 300, oldest first). It waits on the phone of the person named and is sent when they next open the app.</p>';
   var draw = function (rows, err) { if (M.tab() !== 'sy13.photos' || M.paged()) return;
-    $('view').innerHTML = head + (err ? '<p class="muted" style="margin:4px;color:#b42318">The list could not be read: ' + h(err) + '</p>' : rows === null ? '<p class="muted" style="margin:4px">Reading the list…</p>'
+    $('view').innerHTML = head + (err ? '<p class="muted errtext" style="margin:4px">The list could not be read: ' + h(err) + '</p>' : rows === null ? '<p class="muted" style="margin:4px">Reading the list…</p>'
       : rows.length ? rows.map(function (r) { return '<div class="card"><b>' + h(r.no) + '</b><div class="muted">' + h(r.by) + ' · ' + h(String(r.at).slice(0, 16).replace('T', ' ')) + (r.photo ? '' : ' · no ImageKit copy') + '</div></div>'; }).join('')
       : '<p class="muted" style="margin:4px">Every app photo has its full-size copy in Drive ✓</p>'); };
   draw(AT.pmiss ? S.pmiss : null);   // never a clean state before it has been read; 26 Dec: the copy read in the background draws at once
   if (stale('pmiss', 60000)) read('appPhotoMissing').then(function (r) { S.pmiss = r; AT.pmiss = Date.now(); M.nav(); draw(r); }, function (e) { if (!AT.pmiss) draw(null, e.message); });
 };
 PAGEICON.photos = '<rect x="4" y="6" width="16" height="13" rx="2"/><circle cx="12" cy="12.5" r="3.5"/><path d="M9 6l1.5-2h3L15 6"/>';
-var def = { id: 'sy13', name: 'Product master', start: function (again) { if (again) { NL = null; NLERR = ''; PROP = null; } return start(again); }, tabs: tabs, menu: menu, forget: function () { try { localStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } } };
+var def = { id: 'sy13', name: 'Product master', start: function (again) { if (again) { NL = null; NLERR = ''; PROP = null; GAL.total = null; GAL.y = 0; } return start(again); }, tabs: tabs, menu: menu, forget: function () { try { localStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } } };
 M.register(def);
 })();

@@ -37,7 +37,7 @@ body { margin: 0; font: 16px/1.45 Poppins, -apple-system, BlinkMacSystemFont, "S
 #nav button.on { color: var(--purple); font-weight: 600; }
 
 #nav button:active { background: #EEF0F5; }
-.badge { position: absolute; top: 5px; left: 54%; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--soft); color: #fff; font-size: 12px; line-height: 18px; }   /* counts are neutral (white on #6C6C70, 5.2:1); red is kept for late and failed */
+.badge { position: absolute; top: 5px; left: 54%; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--purple); color: #fff; font-size: 12px; line-height: 18px; }   /* counts in the action blue (Tanmay 27 Dec 12:21 "should not be greyed out"; white on #0A66D8, 5.4:1); red is kept for late and failed */
 .card { background: var(--card); border-radius: 16px; padding: 14px; margin: 0 0 12px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
 .card.late { border: 2px solid var(--red); }
 .card.pending { opacity: .55; }
@@ -161,6 +161,15 @@ button:focus-visible, a:focus-visible, .tap:focus-visible, label.tile:focus-with
 }
 
 .errtext { color: #b42318; }
+/* Designs › All (S-344): small cards, three to a row */
+.dgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.dcard { display: block; min-width: 0; padding: 6px; border: 0; border-radius: 12px; background: var(--card); color: var(--ink); font: inherit; text-align: left; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.dcard:active { background: #EEF0F5; }
+.dthumb { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; border-radius: 8px; background: #F2F2F7; overflow: hidden; color: var(--soft); font-size: 12px; text-align: center; }
+.dthumb > span { padding: 4px; }
+.dthumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; }
+.dno { display: block; margin-top: 6px; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dwhen { display: block; font-size: 12px; color: var(--soft); }
 .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }   /* read aloud, not shown */
 .big, .badge, .age, .rates input, table, .hrow { font-variant-numeric: tabular-nums; }   /* UI review 9: numbers keep their width */
 
@@ -173,13 +182,13 @@ button:focus-visible, a:focus-visible, .tap:focus-visible, label.tile:focus-with
   input[type=text], input[type=email], input[type=search], input[type=number], select { background-color: #2C2C2E; color: var(--ink); border-color: #48484A; }
   select { background-image: linear-gradient(45deg, transparent 50%, #AEAEB2 50%), linear-gradient(135deg, #AEAEB2 50%, transparent 50%); }
   input::placeholder { color: #9E9EA3; }
-  #bar button:active, #nav button:active, .hit:active, .tile:active, .tap:active { background: #2C2C2E; }
+  #bar button:active, #nav button:active, .hit:active, .tile:active, .tap:active, .dcard:active { background: #2C2C2E; }
   #who { border-color: #48484A; }
   #tabs button.on, #nav button.on, .tile, .btn.light, .seg button { color: #6AA9FF; }
   #tabs button.on { border-bottom-color: #6AA9FF; }
   #nav { background: #1C1C1E; }
   #nav button.on i { background: #1E3A5F; }
-  .badge { background: #636366; }
+  .badge { background: #1E6FE8; }
   .btn.light { background: transparent; border-color: #1E6FE8; }
   .btn.light .spin { border-color: rgba(106,169,255,.25); border-top-color: #6AA9FF; }
   .btn[disabled] { background: #48484A; color: #D1D1D6; }
@@ -188,7 +197,8 @@ button:focus-visible, a:focus-visible, .tap:focus-visible, label.tile:focus-with
   .tag.amber, .age.amber { background: #3A3000; color: #FFD60A; }
   .hit { background: var(--card); }
   .hit span, .hrow .chev, .card .chev { color: #9E9EA3; }
-  .photo, .nophoto { background: #2C2C2E; }
+  .photo, .nophoto, .dthumb { background: #2C2C2E; }
+  .dcard { background: var(--card); }
   .tile { background: #1C1C1E; border-color: #48484A; }
   .seg button { background: var(--card); border-color: #48484A; }
   .seg button.on { background: #1E6FE8; border-color: #1E6FE8; color: #fff; }

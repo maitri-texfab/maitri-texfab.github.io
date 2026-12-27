@@ -152,11 +152,39 @@ DRAW.log = function (again) {
   $('code').oninput = function () { var k = keyOf(this.value), hit = IDX && k.length > 3 && IDX.filter(function (x) { return x.key === k; })[0]; $('known').textContent = hit ? hit.no + ' is already in the master. Saving adds its photo and details.' : ''; };
   $('save').onclick = function () { var code = $('code').value.trim().replace(/\s+/g, ' '); if (!code) return M.toast('Type the design number.', true); if (hold.busy) return M.toast(STILL_OPENING, true); if (!hold.photo) return M.toast('Add a photo of the design.', true);
     var arg = { code: code, attrs: readSelects('log'), photo: hold.photo }, preview = hold.preview;
-    send(code, 'appLogDesign', arg, function (r) { if (r.test) return; if (r.new_row && IDX) IDX.push({ no: r.no, key: r.key, s: loose(r.no) }); if (S.qc && S.can.qc) S.qc.check.push({ key: r.key, no: r.no, attrs: arg.attrs, entered_by: S.email, entered_at: 'just now', in_erp: r.new_row ? 'no' : 'yes', photo: '', has_photo: true, qc_status: 'draft' }); if (!M.paged()) M.nav(); },
+    send(code, 'appLogDesign', arg, function (r) { GAL.total = null; if (r.test) return; if (r.new_row && IDX) IDX.push({ no: r.no, key: r.key, s: loose(r.no) }); if (S.qc && S.can.qc) S.qc.check.push({ key: r.key, no: r.no, attrs: arg.attrs, entered_by: S.email, entered_at: 'just now', in_erp: r.new_row ? 'no' : 'yes', photo: '', has_photo: true, qc_status: 'draft' }); if (!M.paged()) M.nav(); },
       function (e) { FAILED.push({ arg: arg, why: e.message, preview: preview }); if (!M.paged() && M.tab() === 'sy13.log') DRAW.log(); });
     DRAW.log(); }; M.perf();
   if (NL === null && !NLERR) loadNotLogged().then(function () { if (!M.paged() && M.tab() === 'sy13.log') DRAW.log(); }); };
-// ---- Designs › Edit: find one, open it, correct it ----
+// ---- Designs › All (S-344, Tanmay 27 Dec 12:21): every design as a small card, newest first; type any part of a number or a detail ----
+// The server lists 60 at a time (logic.designs_list); the next 60 come as the end of the list scrolls into view. What was found and where
+// the person was stay while the app is open, so back from a design returns to the same place.
+var GAL = { q: '', rows: [], total: null, more: false, busy: false, err: '', y: 0, no: 0 }, GALOBS = null;   // GALOBS: one watcher for the end of the list (review r9)
+function galCard(d, i) { return '<button class="dcard" data-g="' + i + '"><span class="dthumb">' + (d.thumb ? '<img src="' + h(d.thumb) + '" alt="" loading="lazy">' : '<span>' + (d.has_photo ? 'Photo in Drive' : 'No photo') + '</span>') + '</span><span class="dno">' + h(d.no) + '</span><span class="dwhen">' + h(d.when || '') + '</span></button>'; }
+function galLoad(fresh) { if (GAL.busy && !fresh) return; var no = fresh ? ++GAL.no : GAL.no, q = GAL.q;
+  if (fresh) { GAL.rows = []; GAL.total = null; GAL.more = false; GAL.err = ''; }
+  GAL.busy = true; galDraw();
+  read('appDesigns', { q: q, offset: GAL.rows.length }).then(function (r) { if (no !== GAL.no) return; GAL.busy = false; GAL.rows = GAL.rows.concat((r && r.rows) || []); GAL.total = r && typeof r.total === 'number' ? r.total : GAL.rows.length; GAL.more = !!(r && r.more); galDraw(); },
+    function (e) { if (no !== GAL.no) return; GAL.busy = false; GAL.err = e.message; galDraw(); }); }
+function galDraw() { if (M.tab() !== 'sy13.all' || M.paged() || !$('dgrid')) return;
+  var n = GAL.total;
+  $('dinfo').textContent = GAL.err ? 'The designs could not be loaded: ' + GAL.err : n === null ? 'Loading designs…' : GAL.q ? (n ? n.toLocaleString('en-IN') + ' found' : '') : n.toLocaleString('en-IN') + ' designs · newest first';
+  $('dgrid').innerHTML = GAL.rows.map(galCard).join('');
+  $('dempty').innerHTML = GAL.q && n === 0 ? '<div class="card">No design matches “' + h(GAL.q) + '”.<button class="btn light" id="dclear">Clear the search</button></div>' : '';
+  $('dmore').hidden = !GAL.more && !GAL.busy; $('dmore').textContent = GAL.busy ? 'Loading…' : 'Show more'; $('dmore').disabled = GAL.busy;
+  if ($('dclear')) $('dclear').onclick = function () { $('dq').value = ''; GAL.q = ''; galLoad(true); };
+  all('[data-g]').forEach(function (b) { b.onclick = function () { var d = GAL.rows[Number(b.getAttribute('data-g'))]; GAL.y = $('view').scrollTop; openDesign({ no: d.no, key: d.key }); }; }); }
+DRAW.all = function () {
+  $('view').innerHTML = '<input type="search" id="dq" class="lsearch" placeholder="Search: any part of a number or a detail" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Search designs">' +
+    '<div id="dinfo" class="muted" style="margin:0 4px 10px" aria-live="polite"></div><div id="dgrid" class="dgrid"></div><div id="dempty"></div><button class="btn light" id="dmore" hidden>Show more</button>' + M.foot();
+  var box = $('dq'), tm = 0; box.value = GAL.q;
+  box.oninput = function () { clearTimeout(tm); var v = box.value; tm = setTimeout(function () { if (v.trim() === GAL.q.trim()) return; GAL.q = v.trim(); GAL.y = 0; galLoad(true); }, 300); };
+  $('dmore').onclick = function () { galLoad(false); };
+  if (GALOBS) GALOBS.disconnect(); GALOBS = null;
+  if (typeof IntersectionObserver !== 'undefined') { GALOBS = new IntersectionObserver(function (es) { if (es[0].isIntersecting && GAL.more && !GAL.busy) galLoad(false); }, { root: $('view'), rootMargin: '400px' }); GALOBS.observe($('dmore')); }
+  if (GAL.total === null && !GAL.busy) galLoad(true); else galDraw();
+  if (GAL.y) $('view').scrollTop = GAL.y; M.perf(); };
+// ---- Designs › Edit: find one, open it, correct it (kept for the code path; the page itself is folded into All since S-344) ----
 var lastQuery = '';
 DRAW.edit = function () {
   $('view').innerHTML = finderHtml('q') + '<div id="hint" class="muted" style="padding:6px 4px">' + (IDX ? IDX.length.toLocaleString('en-IN') + ' designs. Type part of a number to find one.' : 'Loading the list of designs…') + '</div>' + M.foot();
@@ -171,7 +199,7 @@ function designForm(d) { var hold = { photo: null }, st = d.status === 'confirme
   $('view').innerHTML = '<div class="card"><div class="muted">' + st + '</div>' + photoBox(d) + (S.can.edit ? photoTile('ph', d.has_photo ? 'Tap to change the photo' : 'Tap to add a photo') + selects(d.attrs, 'edit') : '<p class="line">' + summary(d.attrs) + '</p>') + '</div>' +
     (S.can.edit ? '<div style="height:70px"></div><div class="dock"><button class="btn" id="save">Save the changes</button></div>' : '');
   fillPhotos(); if (!S.can.edit) return; wirePhoto('ph', hold);
-  $('save').onclick = function () { if (hold.busy) return M.toast(STILL_OPENING, true); press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓');
+  $('save').onclick = function () { if (hold.busy) return M.toast(STILL_OPENING, true); press(this, 'appEditDesign', { key: d.key, attrs: readSelects('edit'), photo: hold.photo }, function (r) { M.toast(r.no + ' saved ✓'); GAL.total = null;   /* S-344: All reads the list again next time, so the change shows */
     if (S.check && !r.test && r.status === 'qc_ok') { S.check = S.check.filter(function (q) { return q.key !== r.key; }); r.mine = true; S.check.push(r); } if (M.paged() === d.no) designForm(r); }); }; }
 
 // ---- UI round (Tanmay 19 Dec): one card head, status pills, Undo instead of an instant save, search on every work list ----
@@ -351,9 +379,10 @@ var NLC = null;
 var LISTED = { not_logged: 1, qc: 1, qc_failed: 1, confirm: 1, propose: 1, approve: 1, erp: 1 };   // not_logged: p1_017 (S-343)
 function drawCtrl(c) { if (M.tab() !== 'sy13.control' || M.paged()) return; var by = {}; c.steps.forEach(function (s) { by[s.id] = Object.assign({}, s); });
   if (NLC && by.not_logged && by.not_logged.pending) { by.not_logged.n = NLC.n; by.not_logged.oldest = NLC.oldest; by.not_logged.pending = false; }
+  if (by.differences && by.differences.pending && S.diffs && AT.diffs) { by.differences.n = diffCount(); by.differences.pending = false; }   // S-344: the real number, not "…"
   Object.keys(by).forEach(function (k) { by[k] = named(by[k]); });
   c = Object.assign({}, c, { steps: c.steps.map(function (s) { return by[s.id]; }) });
-    var n = function (s) { return s.n === null ? (s.pending ? '…' : '?') : s.n; }, live = function (s) { return s.open || (s.list && LISTED[s.id]); };
+    var n = function (s) { return s.n === null ? (s.pending && live(s) ? '…' : '–') : s.n; }, live = function (s) { return s.open || (s.list && LISTED[s.id]); };
     var tap = function (s) { return live(s) ? ' tap" role="button" tabindex="0' : ' muted-step" title="You have no permission for this step'; };   // Tanmay 27 Dec 11:22: grey = no permission
     var tile = function (s, lab, sub, red, val) { return '<div class="card' + tap(s) + '" data-step="' + s.id + '"><div class="big' + (red ? ' red' : '') + '">' + (val === undefined ? n(s) : val) + '</div><div style="font-size:13px;font-weight:600">' + lab + '</div><div class="muted" style="font-size:12px">' + sub + '</div></div>'; };
     $('view').innerHTML = '<div class="tiles">' + tile(by.not_logged, 'Not logged', 'bought, not in master', by.not_logged.n > 0) + tile(by.qc, 'Waiting for QC', 'logged, goods not checked') + tile(by.qc_failed, 'QC failed', 'waiting for a decision', by.qc_failed.n > 0) + tile(by.confirm, 'To confirm', 'QC passed, not confirmed') + tile(by.approve, 'Rate to approve', 'proposed, not approved') + tile(by.erp, 'Rate to ERP · late', 'approved over a day ago', by.erp.late > 0, by.erp.late) + '</div>' +
@@ -421,7 +450,7 @@ function opened(s, t0, old) { var x = s.idx; CTRL = s.ctrl || CTRL; NLC = s.nlc 
   background(); return changed; }
 /** After opening, one read at a time, the other pages' data (26 Dec): pages then draw from memory without waiting. */
 function background() { var c = S.can || {}, q = [];
-  if (S.diffs_later) q.push(function () { return read('appDiffs').then(function (r) { S.diffs = r; AT.diffs = Date.now(); M.nav(); if (M.tab() === 'sy13.differences' && !M.paged()) DRAW.differences(); }, function (e) { M.toast('Differences could not be loaded: ' + e.message, true); }); });   // P-1: after the page opens
+  if (S.diffs_later) q.push(function () { return read('appDiffs').then(function (r) { S.diffs = r; AT.diffs = Date.now(); M.nav(); if (M.tab() === 'sy13.differences' && !M.paged()) DRAW.differences(); if (M.tab() === 'sy13.control' && !M.paged() && CTRL) drawCtrl(CTRL); }, function (e) { M.toast('Differences could not be loaded: ' + e.message, true); }); });   // P-1: after the page opens
   if (c.log) q.push(function () { return loadNotLogged(true).then(function () { M.nav(); }); });
   if (c.propose) q.push(function () { return PROP !== null ? null : read('appToPropose').then(function (r) { PROP = r; M.nav(); }, function () { /* the page asks again */ }); });
   if (c.control) q.push(function () { return read('appPeople').then(function (p) { PEOPLE = p; AT.people = Date.now(); }, function () { /* the page asks again */ }); });
@@ -450,12 +479,14 @@ var PAGEICON = { control: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rec
   ratecard: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/>', people: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6"/><path d="M17 8h4M19 6v4"/>',
   differences: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>' };
 var SEC = { home: { id: 'home', name: 'Home', icon: ICON.home }, designs: { id: 'designs', name: 'Designs', icon: ICON.designs }, rates: { id: 'rates', name: 'Rates', icon: ICON.rates }, admin: { id: 'admin', name: 'Admin', icon: ICON.admin } };
+/** Differences that need someone (the page's own count, used by its tab and by Home since S-344). */
+function diffCount() { return (S.diffs || []).filter(function (r) { return !r.waiting && (r.may.length || r.pick_design); }).length; }
 function tabs() { if (!S) return []; var c = S.can, t = [], add = function (sec, id, name, title, count) { t.push({ id: id, name: name, title: title, icon: PAGEICON[id] || SEC[sec].icon, section: SEC[sec], count: count, draw: DRAW[id] }); };
   if (c.dash) add('home', 'control', 'Control centre', 'Control centre');   // first: the page everyone opens on
+  if (c.dash) add('designs', 'all', 'All', 'All designs');   // S-344 (Tanmay 27 Dec 12:21): every design as a card, newest first; replaces Edit (a card opens the design, editable with the Edit role)
   if (c.log) add('designs', 'log', 'Log', 'Log designs', function () { return NL ? NL.filter(function (x) { return !IDX || !IDX.some(function (q) { return q.key === keyOf(x.no); }); }).length : 0; });
   if (c.qc || c.qc_decide) add('designs', 'qc', 'QC', 'QC of the goods', function () { var q = S.qc || { check: [], failed: [] }; return (c.qc ? q.check.filter(function (d) { return !d.gone; }).length : 0) + (c.qc_decide ? q.failed.filter(function (d) { return !d.gone && !d.mine; }).length : 0); });
   if (c.check) add('designs', 'confirm', 'Confirm', 'Confirm designs', function () { return (S.check || []).filter(function (d) { return !d.mine && !d.gone; }).length; });
-  if (c.edit) add('designs', 'edit', 'Edit', 'Edit designs');
   if (c.lists) add('designs', 'choices', 'Choices', 'Choices');
   if (c.propose) add('rates', 'propose', 'Propose', 'Rate to propose', function () { return PROP ? PROP.length : 0; });
   if (c.rate_approve) add('rates', 'approve', 'Approve', 'Rate to approve', function () { return S.rates ? S.rates.waiting.length : 0; });
@@ -463,7 +494,7 @@ function tabs() { if (!S) return []; var c = S.can, t = [], add = function (sec,
   if (c.see_rates) add('rates', 'ratecard', 'Rate card', 'Rate card');
   if (c.control) add('admin', 'people', 'People', 'People');
   if (c.diffs || c.control) add('admin', 'photos', 'Photos', 'Photos not yet whole', function () { return (S.pmiss || []).length; });
-  if (c.diffs) add('admin', 'differences', 'Differences', 'Differences', function () { return (S.diffs || []).filter(function (r) { return !r.waiting && (r.may.length || r.pick_design); }).length; });
+  if (c.diffs) add('admin', 'differences', 'Differences', 'Differences', diffCount);
   return t; }
 /** The account sheet's lines: My roles for everyone; for the owner also the photo-link check and reading roles again now. */
 function menu() { return (S && S.can ? [{ label: 'My roles', run: rolesPage }] : []).concat(menuOwner()); }   // design review 27 Dec: the roles live here, not on Home
@@ -482,6 +513,6 @@ DRAW.photos = function () {
   if (stale('pmiss', 60000)) read('appPhotoMissing').then(function (r) { S.pmiss = r; AT.pmiss = Date.now(); M.nav(); draw(r); }, function (e) { if (!AT.pmiss) draw(null, e.message); });
 };
 PAGEICON.photos = '<rect x="4" y="6" width="16" height="13" rx="2"/><circle cx="12" cy="12.5" r="3.5"/><path d="M9 6l1.5-2h3L15 6"/>';
-var def = { id: 'sy13', name: 'Product master', start: function (again) { if (again) { NL = null; NLERR = ''; PROP = null; } return start(again); }, tabs: tabs, menu: menu, forget: function () { try { localStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } } };
+var def = { id: 'sy13', name: 'Product master', start: function (again) { if (again) { NL = null; NLERR = ''; PROP = null; GAL.total = null; GAL.y = 0; } return start(again); }, tabs: tabs, menu: menu, forget: function () { try { localStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } } };
 M.register(def);
 })();
